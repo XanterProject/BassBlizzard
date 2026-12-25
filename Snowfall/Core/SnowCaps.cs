@@ -112,7 +112,12 @@ public sealed class SnowCaps
             }
             if (c.Thump > 0.05f) Gather(c, dt);
             float spread = Math.Min(0.24f, dt * 1.5f), prev = h[0]; // loose snow slumps into smooth hills
-            for (int j = 1; j + 1 < h.Length; j++) { float now = h[j]; h[j] += (prev + h[j + 1] - 2 * now) * spread; prev = now; }
+            if (c.Bar) // what leaves one column enters the next, also across the seam of two monitors: nothing gets lost at the ends
+            {
+                float flow = 0; for (int j = 0; j + 1 < h.Length; j++) { float next = (h[j] - h[j + 1]) * spread; h[j] += flow - next; flow = next; }
+                h[^1] += flow; if (Beside(c, 1) is { } o) { float over = Math.Clamp((h[^1] + o.Box.T - c.Box.T - o.H[0]) * spread, -o.H[0], h[^1]); h[^1] -= over; o.H[0] += over; }
+            }
+            else for (int j = 1; j + 1 < h.Length; j++) { float now = h[j]; h[j] += (prev + h[j + 1] - 2 * now) * spread; prev = now; }
             // Strong wind tears powder off the tops.
             float gale = Math.Clamp((MathF.Abs(wind) - 260) / 900, 0, 1);
             if (gale > 0 && !c.Bar && _crumbs.Count < MaxCrumbs / 2 && R() < gale * dt * h.Length * 0.12f)
@@ -166,11 +171,14 @@ public sealed class SnowCaps
     void Gather(Cap c, float dt)
     {
         float give = Math.Min(1.5f, (c.Bar ? 70 : 30) * c.Thump * dt); var h = c.H;
-        for (int j = 0; j + 1 < h.Length; j++)
+        for (int j = 0; j + 1 < h.Length; j++) Creep(ref h[j], ref h[j + 1], c.First + j);
+        if (c.Bar && Beside(c, 1) is { } o) Creep(ref h[^1], ref o.H[0], c.First + h.Length - 1);
+
+        void Creep(ref float a, ref float b, int column)
         {
-            float q = give * MathF.Sin(2 * Phase(c.First + j) + MathF.PI * Cell / Spacing); // still places are where cos(phase) = 0
-            if (q > 0) { q = Math.Min(h[j] * 0.2f, q * Math.Min(1, h[j] / 12)); h[j] -= q; h[j + 1] += q; }
-            else { q = Math.Min(h[j + 1] * 0.2f, -q * Math.Min(1, h[j + 1] / 12)); h[j + 1] -= q; h[j] += q; }
+            float q = give * MathF.Sin(2 * Phase(column) + MathF.PI * Cell / Spacing); // still places are where cos(phase) = 0
+            if (q > 0) { q = Math.Min(a * 0.2f, q * Math.Min(1, a / 12)); a -= q; b += q; }
+            else { q = Math.Min(b * 0.2f, -q * Math.Min(1, b / 12)); b -= q; a += q; }
         }
     }
 

@@ -289,6 +289,17 @@ Test("drift: bass leaves no pits and the snow lies still between hits", () =>
     }
     Check(pit < 0.9f && still < 0.35f, $"pit {pit} px, movement per frame at rest {still} px");
 });
+Test("drift: no pit at the seam of two monitors, whatever the bass plays", () =>
+{
+    var bad = new List<string>();
+    foreach (float hertz in new[] { 0f, 37, 50, 69, 99, 144 })
+    {
+        var c = Snowed(400, Bar(), new WindowBox(8, 1920, 1040, 3840, 1080, true, 216)); for (int i = 0; i < 160; i++) { for (int k = 0; k < 25; k++) c.Tune(hertz, 0.02f); if (hertz > 0) c.Bump(0.8f); Go(c, 0.5f); }
+        float low = 999, seam = 999; for (int x = 303; x < 1700; x += 6) low = Math.Min(low, c.HeightAt(9, x)); for (int x = 1863; x < 1977; x += 6) seam = Math.Min(seam, c.HeightAt(x < 1920 ? 9 : 8, x));
+        if (seam < low - 6) bad.Add($"{hertz} Hz: seam {seam:0}, lowest elsewhere {low:0}");
+    }
+    Check(bad.Count == 0, string.Join("; ", bad));
+});
 Test("drift: bass makes powder jump, flattens a heap and loses almost no snow", () =>
 {
     var c = Heaped();
