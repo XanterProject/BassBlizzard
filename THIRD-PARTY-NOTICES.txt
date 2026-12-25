@@ -1,4 +1,4 @@
-Snowfall.exe includes these libraries, all under the MIT License:
+BassBlizzard.exe includes these libraries, all under the MIT License:
 
 NAudio (NAudio.Core, NAudio.Wasapi) - https://github.com/naudio/NAudio
   Copyright 2020 Mark Heath

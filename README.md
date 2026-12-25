@@ -35,7 +35,7 @@
 ## Запуск
 
 1. Скачай `BassBlizzard.zip` из [последнего релиза](../../releases/latest) и распакуй в любую папку.
-2. Открой `Snowfall.exe`. Если на компьютере нет .NET 8, Windows покажет окно с кнопкой загрузки: установи его и открой программу снова.
+2. Открой `BassBlizzard.exe`. Если на компьютере нет .NET 8, Windows покажет окно с кнопкой загрузки: установи его и открой программу снова.
 
 Программа не подписана, поэтому SmartScreen может предупредить о неизвестном издателе.
 
@@ -118,14 +118,14 @@ dotnet run --project Snowfall.Tests -- listen 25
 
 # кадры в файл: сила бури, заметание, лёд, трещины, осколки (от 0 до 1), секунды роста шапок,
 # скорость взмаха мышкой, секунда мультяшного ветра, второй монитор, секунды сгребания, секунды баса и его частота
-dist/Snowfall.exe --shot storm.png 1
-dist/Snowfall.exe --shot wind.png 0.1 0 0 0 0 1500 0 3
-dist/Snowfall.exe --shot shovel.png 0.1 0 0 0 0 300 0 0 0 0.75
-dist/Snowfall.exe --shot mounds.png 0.1 0 0 0 0 400 0 0 0 0 12 60
+dist/BassBlizzard.exe --shot storm.png 1
+dist/BassBlizzard.exe --shot wind.png 0.1 0 0 0 0 1500 0 3
+dist/BassBlizzard.exe --shot shovel.png 0.1 0 0 0 0 300 0 0 0 0.75
+dist/BassBlizzard.exe --shot mounds.png 0.1 0 0 0 0 400 0 0 0 0 12 60
 
 # снег на обоях с картой фигур; можно добавить секунды роста, окна, клетки значков, взмах мышкой и панель задач
-dist/Snowfall.exe --shot wallpaper.png 0 wall:обои.png
-dist/Snowfall.exe --shot wallpaper.png 0 wall:обои.png grow:900 window:300,150,1000,560 icon:76,404 wipe:420,120,690,90 after:0.9 bar:1
+dist/BassBlizzard.exe --shot wallpaper.png 0 wall:обои.png
+dist/BassBlizzard.exe --shot wallpaper.png 0 wall:обои.png grow:900 window:300,150,1000,560 icon:76,404 wipe:420,120,690,90 after:0.9 bar:1
 ```
 
 | Папка | Что внутри |

@@ -8,7 +8,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>Snowfall</RootNamespace>
-    <AssemblyName>Snowfall</AssemblyName>
+    <!-- Not Snowfall: the NVIDIA driver takes snowfall.exe for GhostWire: Tokyo and closes its overlay. -->
+    <AssemblyName>BassBlizzard</AssemblyName>
     <ApplicationIcon>snowfall.ico</ApplicationIcon>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <TieredPGO>true</TieredPGO>

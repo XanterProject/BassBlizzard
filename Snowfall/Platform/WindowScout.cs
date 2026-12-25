@@ -14,13 +14,12 @@ static class WindowScout
     internal static List<WindowBox> Over() { lock (Gate) return List(); }
 
     /// <summary>
-    /// A see-through helper stretched over a whole monitor, such as the NVIDIA overlay: nothing of it is visible, so it covers no snow.
-    /// It is not click-through, so only its styles and size give it away. It may be a pixel short of the monitor.
+    /// A helper stretched over a whole monitor, such as the NVIDIA overlay, covers no snow. Most of the time it is invisible, though not
+    /// click-through; when it opens, the snow stays, or it would blink on every press of Alt+Z. It may be a pixel short of the monitor.
     /// </summary>
     internal static bool Ghost(long ex, Rectangle r, Rectangle screen)
     {
-        const long Helper = Native.WS_EX_LAYERED | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE;
-        return (ex & Helper) == Helper && r.Left <= screen.Left + 2 && r.Top <= screen.Top + 2 && r.Right >= screen.Right - 2 && r.Bottom >= screen.Bottom - 2;
+        return (ex & Native.WS_EX_TOOLWINDOW) != 0 && r.Left <= screen.Left + 2 && r.Top <= screen.Top + 2 && r.Right >= screen.Right - 2 && r.Bottom >= screen.Bottom - 2;
     }
     static bool Ghost(IntPtr h, in Native.RECT r) { var box = Rectangle.FromLTRB(r.L, r.T, r.R, r.B); return Ghost(Native.GetWindowLongPtrW(h, -20), box, Screen.FromRectangle(box).Bounds); }
 
