@@ -4,7 +4,7 @@ namespace Snowfall.Core;
 public struct Frame
 {
     public float Storm, Fog, Whiteout, Snow, FogShift, FogTime, Level, Crack, Shatter, BlowTime, BlowDir, BlowY, BlowOffset, BlowSpan, ToolX, ToolY, ToolTurn, ToolAlpha, ToolLoad;
-    public Stage Stage; public int FlakeCount;
+    public Stage Stage; public int FlakeCount; public bool Film;
     public readonly bool Empty => Snow <= 0 && Level <= 0;
 }
 
@@ -36,7 +36,7 @@ public sealed class World
     public Func<bool> MouseDown = () => false;
     PointF? _cursor;
 
-    /// <summary>Which monitors currently show a fullscreen film; those never freeze.</summary>
+    /// <summary>Which monitors currently show a fullscreen film; those get only a thin frame of frost.</summary>
     public void SetFilms(RectangleF[] screens, bool[] film)
     {
         lock (_lock)
@@ -118,8 +118,13 @@ public sealed class World
                 // Fog noise repeats every 256 cells, so wrapping here is seamless and keeps float precision.
                 FogShift = (float)(_shift % 256), FogTime = (float)(_time * 0.05 % 256), Stage = _freeze.Stage,
                 Whiteout = _s.Music && _s.Whiteout ? _meter.Whiteout * _snowFade : 0,
-                Level = _freeze.Level * (at < 0 ? 1 : _open[at]), Crack = _freeze.Crack, Shatter = _freeze.Shatter
+                Level = _freeze.Level, Crack = _freeze.Crack, Shatter = _freeze.Shatter
             };
+            if (at >= 0 && _open[at] < 1)
+            {
+                float edge = Math.Min(f.Level, FreezeMachine.Edge) * (1 - f.Shatter); // a film keeps a thin frame of frost, no cracks and no shards
+                f.Level = edge + (f.Level - edge) * _open[at]; f.Film = _film[at]; if (f.Film) { f.Crack = f.Shatter = 0; if (f.Stage > Stage.Frost) f.Stage = Stage.Frost; }
+            }
             (f.BlowTime, f.BlowDir, f.BlowY, f.BlowOffset, f.BlowSpan) = _snowFade > 0 ? _caps.Blowing(view) : (-1, 1, 0, 0, 1920);
             (f.ToolX, f.ToolY, f.ToolTurn, f.ToolAlpha, f.ToolLoad) = (_caps.ToolX - view.X, _caps.ToolY - view.Y, _caps.ToolTurn, _caps.ToolAlpha * _snowFade, _caps.Load / SnowCaps.Full);
             if (_snowFade > 0) f.FlakeCount = _caps.WriteCrumbs(flakes, _snow.Write(flakes, view, _snowFade), view, _snowFade);

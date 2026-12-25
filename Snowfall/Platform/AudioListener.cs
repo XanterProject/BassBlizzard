@@ -3,30 +3,62 @@ using NAudio.CoreAudioApi;
 using NAudio.Wave;
 namespace Snowfall.Platform;
 
-/// <summary>Listens to what the default output plays and reports loudness and bass. Nothing is stored.</summary>
+/// <summary>Listens to what the chosen or the default output plays and reports loudness and bass. Nothing is stored.</summary>
 sealed class AudioListener : IDisposable
 {
-    readonly Action<float, float, float> _push; readonly Thread _thread; readonly ManualResetEventSlim _quit = new(false); float _lp1, _lp2; volatile Core.BassPitch? _pitch;
+    readonly Action<float, float, float> _push; readonly Func<string> _wanted; readonly Thread _thread; readonly ManualResetEventSlim _quit = new(false); float _lp1, _lp2; volatile Core.BassPitch? _pitch;
+    /// <summary>While WatchAll is on: does any output play right now?</summary>
+    public bool AnySound => _any; public bool WatchAll { set => _watch = value; } volatile bool _any, _watch;
+    /// <summary>The chosen output if another program holds it exclusively; the default one is heard meanwhile.</summary>
+    public string? Busy => _busy; volatile string? _busy;
     public float BassHertz => _pitch?.Hertz ?? 0;
-    public AudioListener(Action<float, float, float> push) { _push = push; _thread = new Thread(Loop) { IsBackground = true, Name = "audio" }; _thread.Start(); }
+    /// <param name="wanted">Id of the output to listen to, empty for the Windows default. Asked again all the time.</param>
+    public AudioListener(Action<float, float, float> push, Func<string>? wanted = null) { _push = push; _wanted = wanted ?? (() => ""); _thread = new Thread(Loop) { IsBackground = true, Name = "audio" }; _thread.Start(); }
+
+    /// <summary>The outputs that work right now.</summary>
+    public static List<(string Id, string Name)> Outputs()
+    {
+        var res = new List<(string, string)>();
+        try { using var devices = new MMDeviceEnumerator(); foreach (var d in devices.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active)) using (d) res.Add((d.ID, d.FriendlyName)); }
+        catch (Exception e) { Log.Write("Audio outputs: " + e.Message); }
+        return res;
+    }
+
+    /// <summary>The chosen output while it is there, otherwise the default one.</summary>
+    internal static string? Choose(string wanted, string? standard, Func<string, bool> works) => wanted != "" && works(wanted) ? wanted : standard;
+    /// <summary>Tries a device without touching the one we listen to now.</summary>
+    static bool Opens(MMDeviceEnumerator devices, string id)
+    {
+        WasapiLoopbackCapture? c = null; try { c = new WasapiLoopbackCapture(devices.GetDevice(id)); c.StartRecording(); return true; } catch (Exception) { return false; } finally { Stop(ref c); }
+    }
+    static bool Sounding(MMDeviceEnumerator devices)
+    {
+        try { foreach (var d in devices.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active)) using (d) if (d.AudioMeterInformation.MasterPeakValue > 0.002f) return true; }
+        catch (Exception) { } // a device left in the middle of the list
+        return false;
+    }
+    static bool Works(MMDeviceEnumerator devices, string id) { try { using var d = devices.GetDevice(id); return d.State == DeviceState.Active; } catch (Exception) { return false; } } // unplugged for good
 
     void Loop()
     {
-        WasapiLoopbackCapture? cap = null; string? id = null; bool dead = false; string lastError = "";
+        WasapiLoopbackCapture? cap = null; string? id = null; bool dead = false; string lastError = ""; long retry = 0;
         using var devices = new MMDeviceEnumerator();
         do
         {
+            _any = _watch && Sounding(devices); string wanted = _wanted();
+            if (_busy != null && wanted != _busy) _busy = null;
+            if (_busy != null && Environment.TickCount64 >= retry) { if (Opens(devices, _busy)) _busy = null; else retry = Environment.TickCount64 + 15000; }
             try
             {
                 string? now = devices.HasDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia) ? devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia).ID : null;
-                if (now == id && !dead) continue;
+                now = Choose(wanted, now, x => x != _busy && Works(devices, x)); if (now == id && !dead) continue;
                 Stop(ref cap); id = now; dead = false; if (id == null) { Log.Write("No audio output"); continue; }
                 var dev = devices.GetDevice(id); cap = new WasapiLoopbackCapture(dev); var f = cap.WaveFormat; _lp1 = _lp2 = 0; _pitch = new(f.SampleRate);
                 cap.DataAvailable += (_, e) => Measure(e.Buffer, e.BytesRecorded, f);
                 cap.RecordingStopped += (_, _) => dead = true;
                 cap.StartRecording(); Log.Write($"Listening to {dev.FriendlyName}, {f.SampleRate} Hz x{f.Channels}"); lastError = "";
             }
-            catch (Exception e) { dead = true; if (e.Message != lastError) Log.Write("Audio: " + (lastError = e.Message)); }
+            catch (Exception e) { dead = true; if (id != null && id == wanted) { _busy = id; retry = Environment.TickCount64 + 15000; } if (e.Message != lastError) Log.Write("Audio: " + (lastError = e.Message)); }
         } while (!_quit.Wait(1500));
         Stop(ref cap);
     }

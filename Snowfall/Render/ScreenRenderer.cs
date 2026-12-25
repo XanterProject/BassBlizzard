@@ -37,8 +37,8 @@ sealed class ScreenRenderer : IDisposable
     /// <summary>UI thread: capture only while this screen has ice on it.</summary>
     public void UpdateCapture(in Frame f)
     {
-        bool want = f.Level > 0, ok = Window.Exclude(want);
-        _grab.Run(want && ok && f.Crack <= 0); // a capture costs a hitch, so none while the ice is cracking
+        bool want = f.Level > 0 && !f.Film, ok = Window.Exclude(want);
+        _grab.Run(want && ok && f.Crack <= 0); // a capture costs a hitch, so none during a film or while the ice is cracking
     }
 
     void Run()
@@ -62,14 +62,16 @@ sealed class ScreenRenderer : IDisposable
         {
             Interlocked.Exchange(ref _lastFrame, Environment.TickCount64);
             if (!_paused) _world.AdvanceTo(Now);
-            if (_paused || _world.Read([], _view).Empty)
+            var state = _world.Read([], _view);
+            if (_paused || state.Empty)
             {
                 if (!blank) { ctx.ClearRenderTargetView(rtv, new Color4(0, 0, 0, 0)); chain.Present(1, PresentFlags.None).CheckError(); blank = true; }
                 if (desk) { painter.SetDesktop(null); desk = false; }
                 Thread.Sleep(30); continue;
             }
             blank = false;
-            if (_grab.Take() is { } shot) { painter.SetDesktop(shot); _grab.Recycle(shot); desk = true; }
+            if (state.Film && desk) { painter.SetDesktop(null); desk = false; } // an old picture under the frost would stand still
+            if (_grab.Take() is { } shot && !state.Film) { painter.SetDesktop(shot); _grab.Recycle(shot); desk = true; }
             if (_world.NeedsCovers) WindowScout.Follow(_world, Now); // right before drawing: the cut must fit moving windows
             long t0 = Stopwatch.GetTimestamp(); painter.Paint(_world, _view, rtv); long t1 = Stopwatch.GetTimestamp();
             var hr = chain.Present(1, PresentFlags.None); hr.CheckError(); PaintMs = Math.Max(PaintMs * 0.98, (t1 - t0) * 1000.0 / Stopwatch.Frequency); PresentMs = Math.Max(PresentMs * 0.98, (Stopwatch.GetTimestamp() - t1) * 1000.0 / Stopwatch.Frequency);

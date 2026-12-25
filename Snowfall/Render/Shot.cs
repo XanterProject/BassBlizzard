@@ -8,7 +8,7 @@ using Format = Vortice.DXGI.Format;
 namespace Snowfall.Render;
 
 /// <summary>Debug: --shot out.png storm whiteout level crack shatter capSeconds swipe windSeconds secondMonitor pushSeconds bassSeconds bassHertz. Renders over a fake desktop.
-/// Snow on a wallpaper with a shape map: add wall:picture.png and, if wanted, grow:seconds window:l,t,r,b icon:x,y (its cell) wipe:x0,y0,x1,y1 (a fast sweep) after:seconds bar:1 (taskbar).</summary>
+/// Snow on a wallpaper with a shape map: add wall:picture.png and, if wanted, grow:seconds window:l,t,r,b icon:x,y (its cell) wipe:x0,y0,x1,y1 (a fast sweep) after:seconds bar:1 (taskbar). plain:1 draws the ice without a picture of the desktop, as over a film.</summary>
 static class Shot
 {
     public static unsafe void Run(string[] a)
@@ -43,7 +43,7 @@ static class Shot
         var verts = new CapVertex[24000]; int nv = caps.Write(verts, new(0, 0, w, h), 1);
         (f.BlowTime, f.BlowDir, f.BlowY, f.BlowOffset, f.BlowSpan) = caps.Blowing(new(0, 0, w, h));
         if (toolX > 0) (f.ToolX, f.ToolY, f.ToolTurn, f.ToolAlpha, f.ToolLoad) = (caps.ToolX, caps.ToolY, caps.ToolTurn, caps.ToolAlpha, caps.Load / SnowCaps.Full);
-        f.FlakeCount = caps.WriteCrumbs(buf, sim.Write(buf, new(0, 0, w, h), 1), new(0, 0, w, h), 1); p.SetDesktop(desk);
+        f.FlakeCount = caps.WriteCrumbs(buf, sim.Write(buf, new(0, 0, w, h), 1), new(0, 0, w, h), 1); p.SetDesktop(One("plain", 0) > 0 ? null : desk);
         using var tex = dev.CreateTexture2D(new Texture2DDescription(Format.B8G8R8A8_UNorm, w, h, 1, 1, BindFlags.RenderTarget)); using var rtv = dev.CreateRenderTargetView(tex);
         p.WaitForIce(); p.Paint(f, buf, rtv, verts, nv, wall);
         using var st = dev.CreateTexture2D(new Texture2DDescription(Format.B8G8R8A8_UNorm, w, h, 1, 1, BindFlags.None, ResourceUsage.Staging, CpuAccessFlags.Read)); ctx.CopyResource(st, tex);

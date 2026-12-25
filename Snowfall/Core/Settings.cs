@@ -16,9 +16,13 @@ public sealed class Settings
     public bool SkipFullscreen { get; set; } = true;
     public int Strength { get; set; } = 1;
     public int FreezeSpeed { get; set; } = 1;
+    /// <summary>Output the storm listens to; empty for the Windows default. The name is only for the menu while the device is away.</summary>
+    public string AudioDevice { get; set; } = "";
+    public string AudioName { get; set; } = "";
 
     public float StrengthFactor => Strength switch { 0 => 0.45f, 2 => 1.8f, _ => 1f };
     public float FreezeScale => FreezeSpeed switch { 0 => 0.5f, 2 => 3f, _ => 1f };
+
 
     public static Settings Load(string path)
     {
@@ -26,7 +30,7 @@ public sealed class Settings
         {
             var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(path)) ?? new Settings();
             s.Strength = Math.Clamp(s.Strength, 0, 2);
-            s.FreezeSpeed = Math.Clamp(s.FreezeSpeed, 0, 2);
+            s.FreezeSpeed = Math.Clamp(s.FreezeSpeed, 0, 2); s.AudioDevice ??= ""; s.AudioName ??= "";
             return s;
         }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return new Settings(); }

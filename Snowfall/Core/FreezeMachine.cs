@@ -4,11 +4,13 @@ public enum Stage { None, Frost, Rime, Ice, Breaking }
 
 public sealed class FreezeMachine
 {
+    /// <summary>Frost only along the very edge of the screen, about 60 pixels: does not get in the way of a film.</summary>
+    public const float Edge = 0.12f;
     const float T1 = 60, T2 = 120, T3 = 240, FrostTop = 0.35f, RimeTop = 0.72f;
     const float CrackRate = 0.32f, HealRate = 1 / 3f, BreakTime = 1.7f;
     float _timer, _active, _pending, _sinceEffort, _sinceInput = 1;
     double _lastIdle;
-    bool _forced;
+    bool _forced, _wasFilm;
 
     public Stage Stage { get; private set; }
     public float Level { get; private set; }
@@ -24,7 +26,8 @@ public sealed class FreezeMachine
 
     void EnterIce() { Stage = Stage.Ice; Crack = Shatter = _pending = _active = 0; _sinceEffort = 1; }
 
-    public void Advance(float dt, double idle, bool enabled, bool hold, float scale)
+    /// <param name="film">Every monitor shows a fullscreen video: only the edge frosts over. Freezing by hand still makes ice.</param>
+    public void Advance(float dt, double idle, bool enabled, bool film, float scale)
     {
         // The timer counts our own steps, so hours of sleep never count as idling.
         dt = Math.Clamp(dt, 0, 0.1f);
@@ -32,18 +35,22 @@ public sealed class FreezeMachine
         _sinceInput = input ? 0 : _sinceInput + dt;
         if (!enabled && !_forced && Stage != Stage.None) { Thaw(); return; }
 
+        if (film && !_forced && Stage is (Stage.Rime or Stage.Ice)) { Stage = Stage.Frost; Crack = _pending = _active = 0; }
+        if (_wasFilm && !film && Stage == Stage.Frost) _timer = T1 * scale; // after the film everything starts from light frost, not from a block of ice
+        _wasFilm = film;
+
         switch (Stage)
         {
             case Stage.None:
                 Level = Math.Max(0, Level - dt / 1.2f);
-                if (input || hold || !enabled) _timer = 0; else _timer += dt;
+                if (input || !enabled) _timer = 0; else _timer += dt;
                 if (_timer >= T1 * scale) Stage = Stage.Frost;
                 break;
             case Stage.Frost:
                 if (input) { Melt(); break; }
-                if (!hold) _timer += dt;
-                Grow(0.04f + (FrostTop - 0.04f) * Part(T1, T2, scale), dt);
-                if (_timer >= T2 * scale) Stage = Stage.Rime;
+                _timer += dt;
+                Grow(0.04f + ((film ? Edge : FrostTop) - 0.04f) * Part(T1, T2, scale), dt);
+                if (_timer >= T2 * scale && !film) Stage = Stage.Rime;
                 break;
             case Stage.Rime:
                 if (_sinceInput < 0.3f)
@@ -53,7 +60,7 @@ public sealed class FreezeMachine
                     break;
                 }
                 _active = Math.Max(0, _active - dt);
-                if (!hold) _timer += dt;
+                _timer += dt;
                 Grow(FrostTop + (RimeTop - FrostTop) * Part(T2, T3, scale), dt);
                 if (_timer >= T3 * scale) EnterIce();
                 break;

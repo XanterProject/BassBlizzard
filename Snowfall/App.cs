@@ -19,7 +19,7 @@ sealed class App : ApplicationContext
     public App()
     {
         _s = Settings.Load(_path); Build();
-        _audio = new AudioListener((rms, bass, dt) => _world.PushAudio(rms, bass, dt));
+        _audio = new AudioListener((rms, bass, dt) => _world.PushAudio(rms, bass, dt), () => _s.AudioDevice);
         _wallpapers = new WallpaperScout(() => _world, () => _s.Enabled && _s.Snow && _s.Wallpaper && !_locked);
         _guard.Healthy = () => { long now = Environment.TickCount64; if (now - Interlocked.Read(ref _uiTick) > 1800) return false; foreach (var r in _screens) if (now - r.LastFrame > 1800) return false; return true; };
         _tray = new NotifyIcon { Text = "Снегопад", ContextMenuStrip = Menu(), Visible = true }; _tray.DoubleClick += (_, _) => Toggle(); Refresh();
@@ -60,7 +60,8 @@ sealed class App : ApplicationContext
         if ((_odd = !_odd) && !_locked && _s.Enabled && _s.Snow && (_s.Caps || _s.Drift)) _world.SetWindows(WindowScout.Look(_s.Caps, _s.Drift));
         if (now - _lastSlow < 500) return; _lastSlow = now;
 
-        if (_world.Playing) _lastSound = now;
+        _audio.WatchAll = _s.Freeze && _s.SkipFullscreen && Native.IdleSeconds() > 5; // a film may play on another output than the music
+        if (_world.Playing || _audio.AnySound) _lastSound = now;
         bool film = _s.SkipFullscreen && now - _lastSound < 20000;
         var films = film ? FullscreenDetector.Covered(_bounds) : new bool[_bounds.Length]; _world.SetFilms(Views(), films);
         string seen = string.Join(",", films); if (seen != _films) { Log.Write("Fullscreen video per monitor: " + seen); _films = seen; }
@@ -106,14 +107,28 @@ sealed class App : ApplicationContext
         Group("Эффекты", () =>
         {
             Flag("Падающий снег", () => _s.Snow, v => _s.Snow = v); Flag("Снег на окнах", () => _s.Caps, v => _s.Caps = v, needs: () => _s.Snow); Flag("Сугроб на панели задач", () => _s.Drift, v => _s.Drift = v, needs: () => _s.Snow); Flag("Снег на обоях", () => _s.Wallpaper, v => _s.Wallpaper = v, () => _wallpapers.Wake(), needs: () => _s.Snow);
-            Flag("Экран замерзает без движения", () => _s.Freeze, v => _s.Freeze = v, () => _world.Thaw()); Flag("Не замерзать, пока видео на весь экран", () => _s.SkipFullscreen, v => _s.SkipFullscreen = v, needs: () => _s.Freeze);
+            Flag("Экран замерзает без движения", () => _s.Freeze, v => _s.Freeze = v, () => _world.Thaw()); Flag("При видео на весь экран только иней по краям", () => _s.SkipFullscreen, v => _s.SkipFullscreen = v, needs: () => _s.Freeze);
         });
         Flag("Лопатка", () => _s.Shovel, v => _s.Shovel = v, needs: () => _s.Snow && _s.Drift);
         m.Items.Add(new ToolStripSeparator());
         Choice("Сколько снега", ["Слабо", "Средне", "Сильно"], () => _s.Strength, v => _s.Strength = v);
         Choice("Когда замерзает экран", ["Быстро (30 с, 1 и 2 мин)", "Обычно (1, 2 и 4 мин)", "Долго (3, 6 и 12 мин)"], () => _s.FreezeSpeed, v => _s.FreezeSpeed = v);
+        var sound = new ToolStripMenuItem("Аудиоустройство"); m.Items.Add(sound); _refresh.Add(() => sound.Enabled = _s.Enabled && _s.Music); sound.DropDownItems.Add("…"); sound.DropDownOpening += (_, _) => FillSound(sound);
         m.Items.Add(new ToolStripSeparator());
         Act("Позвать ветер", "", () => _world.CallWind()); Act("Заморозить сейчас", "Ctrl+Alt+F", Freeze); Act("Выход", "", ExitThread); return m;
+    }
+
+    /// <summary>Outputs come and go, so the list is made anew each time it opens. Not at start: asking Windows takes a while.</summary>
+    internal void FillSound(ToolStripMenuItem top)
+    {
+        var all = AudioListener.Outputs(); var old = top.DropDownItems.Cast<ToolStripItem>().ToArray(); top.DropDownItems.Clear(); foreach (var o in old) o.Dispose();
+        void Add(string text, string id, string name)
+        {
+            var i = new ToolStripMenuItem(text.Replace("&", "&&")) { Checked = _s.AudioDevice == id };
+            i.Click += (_, _) => { _s.AudioDevice = id; _s.AudioName = name; foreach (var o in top.DropDownItems.OfType<ToolStripMenuItem>()) o.Checked = o == i; Changed(); }; top.DropDownItems.Add(i);
+        }
+        Add("Как в Windows (по умолчанию)", "", ""); top.DropDownItems.Add(new ToolStripSeparator()); foreach (var (id, name) in all) Add(id == _audio.Busy ? name + " (занято, слушаю основное)" : name, id, name);
+        if (_s.AudioDevice != "" && all.All(d => d.Id != _s.AudioDevice)) Add(_s.AudioName + " (отключено)", _s.AudioDevice, _s.AudioName);
     }
 
     void Hotkeys()

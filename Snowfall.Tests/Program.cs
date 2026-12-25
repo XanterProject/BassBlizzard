@@ -165,6 +165,13 @@ Test("freeze speed scales", () =>
     var f = new FreezeMachine(); idle = 0; Run(f, 31, scale: 0.5f); Check(f.Stage == Stage.Frost, "fast"); 
     f = new FreezeMachine(); idle = 0; Run(f, 175, scale: 3); Check(f.Stage == Stage.None, "slow early"); Run(f, 8, scale: 3); Check(f.Stage == Stage.Frost, "slow");
 });
+Test("film: only the edge frosts, and it starts gently after the film", () =>
+{
+    var f = new FreezeMachine(); idle = 0; Run(f, 900, hold: true); Check(f.Stage == Stage.Frost && !f.BlocksInput && f.Level > 0.1f && f.Level <= FreezeMachine.Edge + 0.001f, $"{f.Stage} {f.Level}");
+    Run(f, 1); Check(f.Stage == Stage.Frost, "froze at once"); Run(f, 55); Check(f.Stage == Stage.Frost, "too early"); Run(f, 8); Check(f.Stage == Stage.Rime, "never goes on");
+    Run(f, 2, hold: true); Check(f.Stage == Stage.Frost && f.Level < 0.13f, "rime stays over the film"); f.FreezeNow(); Run(f, 4, hold: true); Check(f.Stage == Stage.Ice, "by hand");
+    f = new FreezeMachine(); idle = 0; Run(f, 250); Check(f.BlocksInput, "no ice"); Run(f, 4, hold: true); Check(!f.BlocksInput && f.Level < 0.13f, "ice stays over the film");
+});
 Test("any movement clears frost", () => { var f = new FreezeMachine(); idle = 0; Run(f, 90); Run(f, 0.05f, true); Check(f.Stage == Stage.None, "still frost"); Run(f, 1.5f, true); Near(f.Level, 0, 0.001f, "level"); });
 Test("rime needs about 2 s", () => { var f = new FreezeMachine(); idle = 0; Run(f, 150); Run(f, 1.2f, true); Check(f.Stage == Stage.Rime, "too easy"); Run(f, 1.3f, true); Check(f.Stage == Stage.None, "too hard"); });
 Test("ice needs 3-5 s of real shaking", () =>
@@ -174,7 +181,6 @@ Test("ice needs 3-5 s of real shaking", () =>
     f = new FreezeMachine(); idle = 0; Run(f, 245); t = 0; while (f.Stage == Stage.Ice && t < 20) { Run(f, Dt, true, effort: 50); t += Dt; } Near(t, 2.9f, 5, "frantic seconds");
 });
 Test("cracks heal in ~3 s", () => { var f = new FreezeMachine(); idle = 0; Run(f, 245); Run(f, 2.5f, true, effort: 0.33f); Check(f.Crack > 0.6f, "no cracks"); Run(f, 3.4f); Near(f.Crack, 0, 0.01f, "crack"); });
-Test("fullscreen video holds the countdown", () => { var f = new FreezeMachine(); idle = 0; Run(f, 600, hold: true); Check(f.Stage == Stage.None, "froze"); });
 Test("disabled never freezes, but Freeze now does in 3 s", () =>
 { var f = new FreezeMachine(); idle = 0; Run(f, 600, enabled: false); Check(f.Stage == Stage.None, "froze"); f.FreezeNow(); Run(f, 3.2f, enabled: false); Check(f.Stage == Stage.Ice && f.Level > 0.98f, "no ice"); f.Thaw(); Check(!f.BlocksInput && f.Level == 0, "thaw"); });
 Test("waking after hours does not freeze at once", () => { var f = new FreezeMachine(); idle = 0; Run(f, 10); f.Advance(10800, 10810, true, false, 1); Check(f.Stage == Stage.None, "froze"); });
@@ -195,16 +201,16 @@ World Frozen(bool film1, bool film2)
 Test("film on one monitor: only the other freezes, input stays free", () =>
 {
     var buf = new FlakeInstance[SnowSim.Max]; var w = Frozen(false, true);
-    Check(w.Read(buf, m1).Level > 0.95f, "free monitor not frozen"); Check(w.Read(buf, m2).Level == 0, "film covered");
+    Check(w.Read(buf, m1).Level > 0.95f, "free monitor not frozen"); var film = w.Read(buf, m2); Check(film.Film && film.Level is > 0.1f and <= FreezeMachine.Edge && film.Stage == Stage.Frost && film.Crack == 0, "film covered");
     Check(!w.BlocksInput && w.WatchesInput, "input"); 
     for (double t = 250; t < 256; t += 0.02) { w.AddEffort(0.01f); w.AdvanceTo(t); } Check(w.Stage != Stage.Ice, "cannot be broken");
 });
 Test("film ends: ice grows in smoothly and blocks again", () =>
 {
     var buf = new FlakeInstance[SnowSim.Max]; var w = Frozen(false, true); w.SetFilms([m1, m2], [false, false]); w.AdvanceTo(250.05);
-    Check(w.Read(buf, m2).Level < 0.1f, "jump"); Check(w.BlocksInput, "not blocking");
+    Check(w.Read(buf, m2).Level < 0.2f, "jump"); Check(w.BlocksInput, "not blocking");
 });
-Test("films on both monitors: nothing freezes", () => Check(Frozen(true, true).Stage == Stage.None, "froze"));
+Test("films on both monitors: only the edges", () => { var w = Frozen(true, true); Check(w.Stage == Stage.Frost && !w.WatchesInput && w.Read([], m1).Level <= FreezeMachine.Edge, "froze"); });
 Test("animation keeps moving after days of uptime", () =>
 {
     var w = new World(new RectangleF(0, 0, 3840, 1080), new Settings()); var buf = new FlakeInstance[SnowSim.Max]; w.Skip(5 * 86400); w.AdvanceTo(1);
@@ -375,6 +381,16 @@ WallTests.Run(Test);
 string dir = Path.Combine(Path.GetTempPath(), "snowfall-test-" + Environment.ProcessId); Directory.CreateDirectory(dir);
 Test("settings round trip", () =>
 { var p = Path.Combine(dir, "a.json"); new Settings { Music = false, Strength = 2, FreezeSpeed = 0 }.Save(p); var s = Settings.Load(p); Check(!s.Music && s.Strength == 2 && s.FreezeSpeed == 0 && s.Snow, "lost"); });
+Test("audio: the chosen output wins, the default one steps in while it is away", () =>
+{
+    Check(AudioListener.Choose("", "std", _ => true) == "std", "nothing chosen"); Check(AudioListener.Choose("cable", "std", x => x == "cable") == "cable", "chosen");
+    Check(AudioListener.Choose("cable", "std", _ => false) == "std", "unplugged"); Check(AudioListener.Choose("cable", null, _ => false) == null, "nothing at all");
+});
+Test("audio: the choice is kept, also in files from older versions", () =>
+{
+    var p = Path.Combine(dir, "d.json"); new Settings { AudioDevice = "{0.0}.{x}", AudioName = "CABLE" }.Save(p); var s = Settings.Load(p); Check(s.AudioDevice == "{0.0}.{x}" && s.AudioName == "CABLE", "lost");
+    File.WriteAllText(p, "{\"Strength\":0}"); Check(Settings.Load(p).AudioDevice == "", "old file"); File.WriteAllText(p, "{\"AudioDevice\":null}"); Check(Settings.Load(p).AudioDevice == "", "null");
+});
 Test("broken or silly settings fall back", () =>
 {
     var p = Path.Combine(dir, "b.json"); File.WriteAllText(p, "{oops"); Check(Settings.Load(p).Strength == 1, "corrupt"); File.WriteAllText(p, "null"); Check(Settings.Load(p).Strength == 1, "null");
@@ -407,10 +423,17 @@ if (args.Contains("live"))
         ToolStripMenuItem Item(string t) => app.TrayMenu.Items.OfType<ToolStripMenuItem>().SelectMany(i => i.DropDownItems.OfType<ToolStripMenuItem>().Prepend(i)).Single(i => i.Text == t);
         void Flag(string t, Func<Settings, bool> get) => Test("tray: " + t, () =>
         { bool was = get(app.Current); Item(t).PerformClick(); Check(get(app.Current) != was && Item(t).Checked != was && get(Settings.Load(file)) != was, "no change"); Item(t).PerformClick(); Check(get(app.Current) == was, "not back"); });
-        Flag("Всё включено", s => s.Enabled); Flag("Падающий снег", s => s.Snow); Flag("Буря под музыку", s => s.Music); Flag("Белая мгла на громких местах", s => s.Whiteout); Flag("Снег на окнах", s => s.Caps); Flag("Сугроб на панели задач", s => s.Drift); Flag("Снег на обоях", s => s.Wallpaper); Flag("Лопатка", s => s.Shovel); Flag("Снег подпрыгивает от баса", s => s.Shake); Flag("Экран замерзает без движения", s => s.Freeze); Flag("Не замерзать, пока видео на весь экран", s => s.SkipFullscreen);
+        Flag("Всё включено", s => s.Enabled); Flag("Падающий снег", s => s.Snow); Flag("Буря под музыку", s => s.Music); Flag("Белая мгла на громких местах", s => s.Whiteout); Flag("Снег на окнах", s => s.Caps); Flag("Сугроб на панели задач", s => s.Drift); Flag("Снег на обоях", s => s.Wallpaper); Flag("Лопатка", s => s.Shovel); Flag("Снег подпрыгивает от баса", s => s.Shake); Flag("Экран замерзает без движения", s => s.Freeze); Flag("При видео на весь экран только иней по краям", s => s.SkipFullscreen);
         void Choice(string t, Func<Settings, int> get) => Test("tray: " + t, () =>
         { foreach (int k in new[] { 0, 2, 1 }) { ((ToolStripMenuItem)Item(t).DropDownItems[k]).PerformClick(); Check(get(app.Current) == k && ((ToolStripMenuItem)Item(t).DropDownItems[k]).Checked, "choice " + k); } });
         Choice("Сколько снега", s => s.Strength); Choice("Когда замерзает экран", s => s.FreezeSpeed);
+        Test("tray: the sound to listen to", () =>
+        {
+            var top = Item("Аудиоустройство"); app.FillSound(top); ToolStripMenuItem[] All() => top.DropDownItems.OfType<ToolStripMenuItem>().ToArray(); if (All().Length < 2) return; // no sound card here
+            var (id, name) = AudioListener.Outputs()[^1]; All()[^1].PerformClick(); Check(app.Current.AudioDevice == id && Settings.Load(file).AudioName == name && All().Count(i => i.Checked) == 1, "not chosen");
+            app.FillSound(top); Check(All()[^1].Checked && !All()[0].Checked, "forgotten"); app.Current.AudioDevice = "gone"; app.FillSound(top); Check(All()[^1].Checked && All()[^1].Text!.EndsWith("(отключено)"), "a missing device is not shown");
+            All()[0].PerformClick(); Check(app.Current.AudioDevice == "" && Settings.Load(file).AudioDevice == "" && All().Count(i => i.Checked) == 1, "not back to the default");
+        });
         Test("tray: freeze now, then switching freeze off melts at once", () => { Item("Заморозить сейчас").PerformClick(); Check(app.World.Stage == Stage.Ice, "no ice"); Item("Экран замерзает без движения").PerformClick(); Check(app.World.Stage == Stage.None, "ice left"); Item("Экран замерзает без движения").PerformClick(); });
         Test("live: snow grows on wallpapers with a map, windows are followed, and it falls when the map goes away", () =>
         {
