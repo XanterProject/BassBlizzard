@@ -1,0 +1,37 @@
+using System.Text.Json;
+namespace Snowfall.Core;
+
+public sealed class Settings
+{
+    public bool Enabled { get; set; } = true;
+    public bool Snow { get; set; } = true;
+    public bool Music { get; set; } = true;
+    public bool Whiteout { get; set; } = true;
+    public bool Caps { get; set; } = true;
+    public bool Drift { get; set; } = true;
+    public bool Freeze { get; set; } = true;
+    public bool SkipFullscreen { get; set; } = true;
+    public int Strength { get; set; } = 1;
+    public int FreezeSpeed { get; set; } = 1;
+
+    public float StrengthFactor => Strength switch { 0 => 0.45f, 2 => 1.8f, _ => 1f };
+    public float FreezeScale => FreezeSpeed switch { 0 => 0.5f, 2 => 3f, _ => 1f };
+
+    public static Settings Load(string path)
+    {
+        try
+        {
+            var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(path)) ?? new Settings();
+            s.Strength = Math.Clamp(s.Strength, 0, 2);
+            s.FreezeSpeed = Math.Clamp(s.FreezeSpeed, 0, 2);
+            return s;
+        }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return new Settings(); }
+    }
+
+    public bool Save(string path)
+    {
+        try { File.WriteAllText(path, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true })); return true; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+}

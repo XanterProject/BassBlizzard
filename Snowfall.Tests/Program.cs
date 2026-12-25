@@ -1,0 +1,336 @@
+using System.Drawing;
+using System.Windows.Forms;
+using Snowfall.Core;
+using Snowfall.Platform;
+
+// Prints how the storm follows whatever is playing now: dotnet run --project Snowfall.Tests -- listen [seconds]
+if (args.Length > 0 && args[0] == "listen")
+{
+    var world = new World(new RectangleF(0, 0, 3840, 1080), new Settings()); var clock = System.Diagnostics.Stopwatch.StartNew(); float loud = 0, low = 0;
+    using var ear = new AudioListener((r, b, d) => { loud = r; low = b; world.PushAudio(r, b, d); });
+    double end = args.Length > 1 ? double.Parse(args[1]) : 25; float lastShift = 0; int line = 0;
+    while (clock.Elapsed.TotalSeconds < end)
+    {
+        world.AdvanceTo(clock.Elapsed.TotalSeconds); Thread.Sleep(8); if (clock.Elapsed.TotalSeconds < ++line * 0.25) { line--; continue; }
+        var f = world.Read([], new RectangleF(0, 0, 1920, 1080));
+        Console.WriteLine($"{clock.Elapsed.TotalSeconds:0.00} rms {loud:0.000} bass {low:0.000} storm {f.Storm:0.00} fog {f.Fog:0.00} white {f.Whiteout:0.00} fogspeed {(f.FogShift - lastShift) * 4:0.00}"); lastShift = f.FogShift;
+    }
+    return 0;
+}
+
+// Which windows would carry snow right now, front to back (no titles): dotnet run --project Snowfall.Tests -- windows
+if (args.Length > 0 && args[0] == "windows")
+{
+    Application.SetHighDpiMode(HighDpiMode.PerMonitorV2); var t = System.Diagnostics.Stopwatch.StartNew(); for (int i = 0; i < 100; i++) WindowScout.Look(); double ms = t.Elapsed.TotalMilliseconds / 100;
+    var c = new SnowCaps(1); var seen = WindowScout.Look(); for (int i = 0; i < 1200; i++) { c.SetWindows(seen); c.Advance(0.05f, 0, 1, 0, true); }
+    foreach (var b in seen) { int vis = 0, all = 0; for (int x = b.L + 60; x < b.R - 60; x += 20) { all++; if (c.HeightAt(b.Id, x) > 1) vis++; } Console.WriteLine($"{b.L},{b.T} {b.R - b.L}x{b.B - b.T} holds {b.Holds} snow on {(all == 0 ? 0 : 100 * vis / all)}%"); }
+    Console.WriteLine($"{ms:0.00} ms per look"); return 0;
+}
+
+int failed = 0, passed = 0; bool skip = args.Contains("live");
+void Test(string name, Action body)
+{
+    if (skip) return;
+    try { body(); passed++; Console.WriteLine($"ok   {name}"); }
+    catch (Exception e) { failed++; Console.WriteLine($"FAIL {name}: {e.Message}"); }
+}
+void Check(bool ok, string what) { if (!ok) throw new Exception(what); }
+void Near(float a, float lo, float hi, string what) => Check(a >= lo && a <= hi, $"{what}: {a} not in {lo}..{hi}");
+
+const float Dt = 1 / 60f;
+// Synthetic track: bass kicks twice a second on top of a steady bed.
+void Play(StormMeter m, float seconds, float gain, Action<float>? each = null)
+{
+    for (float t = 0; t < seconds; t += Dt)
+    {
+        float kick = MathF.Exp(-(t % 0.5f) * 8);
+        m.Push(gain * (0.55f + 0.25f * kick), gain * (0.3f + 0.35f * kick), Dt);
+        m.Advance(Dt);
+        each?.Invoke(t);
+    }
+}
+void Quiet(StormMeter m, float seconds, Action<float>? each = null)
+{ for (float t = 0; t < seconds; t += Dt) { m.Push(0, 0, Dt); m.Advance(Dt); each?.Invoke(t); } }
+
+Test("silence is calm", () => { var m = new StormMeter(); Quiet(m, 5); Near(m.Storm, 0, 0.001f, "storm"); });
+Test("no audio data at all decays to calm", () =>
+{ var m = new StormMeter(); Play(m, 5, 0.4f); for (int i = 0; i < 600; i++) m.Advance(Dt); Near(m.Storm, 0, 0.02f, "storm"); });
+Test("loud bass builds a storm within 3 s", () => { var m = new StormMeter(); Play(m, 3, 0.4f); Near(m.Storm, 0.7f, 1, "storm"); });
+Test("storm fades in 3-4 s", () =>
+{ var m = new StormMeter(); Play(m, 6, 0.4f); float at = -1; Quiet(m, 8, t => { if (at < 0 && m.Storm < 0.05f) at = t; }); Near(at, 2.5f, 4.5f, "fade time"); });
+Test("quiet volume still gives a storm, only a softer one", () =>
+{ var a = new StormMeter(); var b = new StormMeter(); Play(a, 10, 0.4f); Play(b, 10, 0.06f); Near(b.Storm / a.Storm, 0.55f, 0.95f, "quiet / loud"); });
+Test("soft music is snowfall, not a storm", () => // levels measured on the owner's real track
+{ var m = new StormMeter(); for (float t = 0; t < 20; t += Dt) { float s = 1 + 0.25f * MathF.Sin(t * 3); m.Push(0.036f * s, 0.011f * s, Dt); m.Advance(Dt); } Near(m.Storm, 0.12f, 0.42f, "storm"); });
+Test("storm does not twitch with the beat", () =>
+{ var m = new StormMeter(); Play(m, 8, 0.4f); float min = 1, max = 0; Play(m, 6, 0.4f, _ => { min = Math.Min(min, m.Storm); max = Math.Max(max, m.Storm); }); Check(max - min < 0.06f, $"swing {max - min}"); });
+Test("fog drifts slowly and thickens smoothly even in a hurricane", () =>
+{
+    var w = new World(new RectangleF(0, 0, 3840, 1080), new Settings()); var v = new RectangleF(0, 0, 1920, 1080); var last = w.Read([], v); float speed = 0, jump = 0;
+    for (int i = 1; i < 60 * 40; i++)
+    {
+        bool loud = i / 180 % 2 == 0; w.PushAudio(loud ? 0.5f : 0.02f, loud ? 0.35f : 0.002f, Dt); w.AdvanceTo(i * Dt); var f = w.Read([], v);
+        float d = MathF.Abs(f.FogShift - last.FogShift); if (d < 100) speed = Math.Max(speed, d / Dt); jump = Math.Max(jump, MathF.Abs(f.Fog - last.Fog) / Dt); last = f;
+    }
+    Near(speed, 0.02f, 0.16f, "cells per second"); Near(jump, 0.01f, 0.25f, "thickness change per second");
+});
+Test("thin quiet passage is weaker than full mix", () =>
+{ var m = new StormMeter(); Play(m, 8, 0.4f); float loud = m.Storm; for (int i = 0; i < 300; i++) { m.Push(0.08f, 0.01f, Dt); m.Advance(Dt); } Check(m.Storm < loud * 0.45f, $"{m.Storm} vs {loud}"); });
+Test("drop whites out for ~2 s, at most every 8 s", () =>
+{
+    var m = new StormMeter(); Play(m, 10, 0.25f);
+    var peaks = new List<float>(); float white = 0, max = 0, clock = 0;
+    for (int k = 0; k < 6; k++)
+    {
+        Play(m, 2, 0.6f, _ => { clock += Dt; if (m.PeakStarted) peaks.Add(clock); if (m.Whiteout > 0.02f) white += Dt; max = Math.Max(max, m.Whiteout); });
+        Play(m, 2, 0.2f, _ => { clock += Dt; if (m.PeakStarted) peaks.Add(clock); if (m.Whiteout > 0.02f) white += Dt; });
+    }
+    Check(peaks.Count >= 2, $"peaks {peaks.Count}");
+    for (int i = 1; i < peaks.Count; i++) Check(peaks[i] - peaks[i - 1] >= 7.9f, "too often");
+    Near(white / peaks.Count, 1.5f, 2.6f, "whiteout length"); Near(max, 0.7f, 0.85f, "whiteout max");
+});
+Test("steady music has no peaks", () =>
+{ var m = new StormMeter(); Play(m, 6, 0.4f); int n = 0; Play(m, 40, 0.4f, _ => { if (m.PeakStarted) n++; }); Check(n == 0, $"{n} peaks"); });
+
+Test("wind blows both ways and turns only through calm", () =>
+{
+    var w = new Wind(1); bool left = false, right = false; float prev = 0, max = 0, worst = 0;
+    for (int i = 0; i < 60 * 600; i++)
+    {
+        w.Advance(Dt, 0.5f, false); float v = w.At(960); max = Math.Max(max, MathF.Abs(v));
+        left |= v < -40; right |= v > 40;
+        if (i > 0 && MathF.Sign(v) != MathF.Sign(prev)) worst = Math.Max(worst, Math.Max(MathF.Abs(v), MathF.Abs(prev)));
+        prev = v;
+    }
+    Check(left && right, "one-sided"); Check(worst < max * 0.05f, $"jump {worst} of {max}");
+});
+Test("storm wind is much stronger", () =>
+{
+    float Avg(float s) { var w = new Wind(2); float sum = 0; for (int i = 0; i < 36000; i++) { w.Advance(Dt, s, false); sum += MathF.Abs(w.At(500)); } return sum / 36000; }
+    Check(Avg(1) > 4 * Avg(0), $"{Avg(1)} vs {Avg(0)}");
+});
+Test("gust rolls from one monitor to the other", () =>
+{
+    var w = new Wind(3); w.Advance(Dt, 0.5f, true);
+    float a = -1, b = -1; bool ltr = w.GustDirection > 0; float first = ltr ? 500 : 3300, second = ltr ? 3300 : 500;
+    for (float t = 0; t < 8; t += Dt) { w.Advance(Dt, 0.5f, false); if (a < 0 && w.GustAt(first) > 0.5f) a = t; if (b < 0 && w.GustAt(second) > 0.5f) b = t; }
+    Check(a >= 0 && b > a + 0.2f, $"{a} then {b}");
+});
+
+Test("snow thickens with the storm and stays finite", () =>
+{
+    var area = new RectangleF(0, 0, 3840, 1080); var s = new SnowSim(area); var w = new Wind(4);
+    for (int i = 0; i < 1200; i++) { w.Advance(Dt, 0, false); s.Advance(Dt, 0, 1, w); }
+    int calm = s.Visible; for (int i = 0; i < 1200; i++) { w.Advance(Dt, 1, i % 500 == 0); s.Advance(Dt, 1, 1, w); }
+    Check(s.Visible > calm * 3, $"{calm} -> {s.Visible}");
+    foreach (var f in s.Flakes) Check(float.IsFinite(f.X) && float.IsFinite(f.Y), "NaN");
+    int l = s.Flakes.Count(f => f.Alpha > 0 && f.X < 1920), r = s.Flakes.Count(f => f.Alpha > 0 && f.X >= 1920);
+    Near(l / (float)r, 0.75f, 1.33f, "left/right balance");
+});
+
+// Drives the machine like Windows would: idle grows unless "active".
+void Run(FreezeMachine f, float seconds, bool active = false, bool enabled = true, bool hold = false, float scale = 1, float effort = 0)
+{
+    for (float t = 0; t < seconds; t += Dt)
+    { idle = active ? 0 : idle + Dt; if (effort > 0) f.AddEffort(effort * Dt); f.Advance(Dt, idle, enabled, hold, scale); }
+}
+Test("stages arrive at 1, 2 and 4 minutes", () =>
+{
+    var f = new FreezeMachine(); idle = 0; Run(f, 59); Check(f.Stage == Stage.None, "early frost"); Run(f, 2); Check(f.Stage == Stage.Frost, "no frost");
+    Run(f, 58); Check(f.Stage == Stage.Frost, "early rime"); Run(f, 2); Check(f.Stage == Stage.Rime, "no rime"); Check(!f.BlocksInput, "blocks too early");
+    Run(f, 118); Check(f.Stage == Stage.Rime, "early ice"); Run(f, 2); Check(f.Stage == Stage.Ice && f.BlocksInput, "no ice"); Run(f, 4); Near(f.Level, 0.99f, 1, "level");
+});
+Test("freeze speed scales", () =>
+{
+    var f = new FreezeMachine(); idle = 0; Run(f, 31, scale: 0.5f); Check(f.Stage == Stage.Frost, "fast"); 
+    f = new FreezeMachine(); idle = 0; Run(f, 175, scale: 3); Check(f.Stage == Stage.None, "slow early"); Run(f, 8, scale: 3); Check(f.Stage == Stage.Frost, "slow");
+});
+Test("any movement clears frost", () => { var f = new FreezeMachine(); idle = 0; Run(f, 90); Run(f, 0.05f, true); Check(f.Stage == Stage.None, "still frost"); Run(f, 1.5f, true); Near(f.Level, 0, 0.001f, "level"); });
+Test("rime needs about 2 s", () => { var f = new FreezeMachine(); idle = 0; Run(f, 150); Run(f, 1.2f, true); Check(f.Stage == Stage.Rime, "too easy"); Run(f, 1.3f, true); Check(f.Stage == Stage.None, "too hard"); });
+Test("ice needs 3-5 s of real shaking", () =>
+{
+    var f = new FreezeMachine(); idle = 0; Run(f, 245); float t = 0; while (f.Stage == Stage.Ice && t < 20) { Run(f, Dt, true, effort: 0.3f); t += Dt; }
+    Near(t, 3, 5, "seconds"); Check(f.Stage == Stage.Breaking && !f.BlocksInput, "input still blocked"); Run(f, 3, true); Check(f.Stage == Stage.None && f.Level == 0, "ice left");
+    f = new FreezeMachine(); idle = 0; Run(f, 245); t = 0; while (f.Stage == Stage.Ice && t < 20) { Run(f, Dt, true, effort: 50); t += Dt; } Near(t, 2.9f, 5, "frantic seconds");
+});
+Test("cracks heal in ~3 s", () => { var f = new FreezeMachine(); idle = 0; Run(f, 245); Run(f, 2.5f, true, effort: 0.33f); Check(f.Crack > 0.6f, "no cracks"); Run(f, 3.4f); Near(f.Crack, 0, 0.01f, "crack"); });
+Test("fullscreen video holds the countdown", () => { var f = new FreezeMachine(); idle = 0; Run(f, 600, hold: true); Check(f.Stage == Stage.None, "froze"); });
+Test("disabled never freezes, but Freeze now does in 3 s", () =>
+{ var f = new FreezeMachine(); idle = 0; Run(f, 600, enabled: false); Check(f.Stage == Stage.None, "froze"); f.FreezeNow(); Run(f, 3.2f, enabled: false); Check(f.Stage == Stage.Ice && f.Level > 0.98f, "no ice"); f.Thaw(); Check(!f.BlocksInput && f.Level == 0, "thaw"); });
+Test("waking after hours does not freeze at once", () => { var f = new FreezeMachine(); idle = 0; Run(f, 10); f.Advance(10800, 10810, true, false, 1); Check(f.Stage == Stage.None, "froze"); });
+
+Test("world survives a huge time step", () =>
+{
+    var w = new World(new RectangleF(0, 0, 3840, 1080), new Settings()); w.AdvanceTo(1); w.AdvanceTo(20000); w.AdvanceTo(20000.01);
+    var buf = new FlakeInstance[SnowSim.Max]; var fr = w.Read(buf, new RectangleF(1920, 0, 1920, 1080));
+    Check(fr.FlakeCount > 0 && fr.Stage == Stage.None, "bad frame"); for (int i = 0; i < fr.FlakeCount; i++) Check(float.IsFinite(buf[i].X), "NaN");
+});
+
+RectangleF m1 = new(0, 0, 1920, 1080), m2 = new(1920, 0, 1920, 1080);
+World Frozen(bool film1, bool film2)
+{
+    var w = new World(new RectangleF(0, 0, 3840, 1080), new Settings()); double i = 1; w.Idle = () => i; w.SetFilms([m1, m2], [film1, film2]);
+    for (double t = 0; t < 250; t += 0.05) { i += 0.05; w.AdvanceTo(t); } return w;
+}
+Test("film on one monitor: only the other freezes, input stays free", () =>
+{
+    var buf = new FlakeInstance[SnowSim.Max]; var w = Frozen(false, true);
+    Check(w.Read(buf, m1).Level > 0.95f, "free monitor not frozen"); Check(w.Read(buf, m2).Level == 0, "film covered");
+    Check(!w.BlocksInput && w.WatchesInput, "input"); 
+    for (double t = 250; t < 256; t += 0.02) { w.AddEffort(0.01f); w.AdvanceTo(t); } Check(w.Stage != Stage.Ice, "cannot be broken");
+});
+Test("film ends: ice grows in smoothly and blocks again", () =>
+{
+    var buf = new FlakeInstance[SnowSim.Max]; var w = Frozen(false, true); w.SetFilms([m1, m2], [false, false]); w.AdvanceTo(250.05);
+    Check(w.Read(buf, m2).Level < 0.1f, "jump"); Check(w.BlocksInput, "not blocking");
+});
+Test("films on both monitors: nothing freezes", () => Check(Frozen(true, true).Stage == Stage.None, "froze"));
+Test("animation keeps moving after days of uptime", () =>
+{
+    var w = new World(new RectangleF(0, 0, 3840, 1080), new Settings()); var buf = new FlakeInstance[SnowSim.Max]; w.Skip(5 * 86400); w.AdvanceTo(1);
+    float a = w.Read(buf, m1).FogTime; for (int k = 1; k <= 134; k++) w.AdvanceTo(1 + k / 134.0); float b = w.Read(buf, m1).FogTime; Near(b - a, 0.045f, 0.055f, "fog step");
+});
+
+WindowBox Box(int l, int t, int r, int b, long id = 1, bool holds = true) => new(id, l, t, r, b, holds);
+SnowCaps Snowed(float seconds, params WindowBox[] boxes)
+{ var c = new SnowCaps(1); for (float t = 0; t < seconds; t += 0.05f) { c.SetWindows(boxes); c.Advance(0.05f, 0, 1, 40, true); } return c; }
+Test("caps: grow over minutes, stop at a sane height", () =>
+{
+    float a = Snowed(30, Box(100, 300, 900, 800)).HeightAt(1, 500), b = Snowed(120, Box(100, 300, 900, 800)).HeightAt(1, 500), c = Snowed(1800, Box(100, 300, 900, 800)).HeightAt(1, 500);
+    Near(a, 1, 10, "30 s"); Check(b > a * 2, $"{a} -> {b}"); Near(c, 20, 36, "30 min");
+});
+Test("caps: rounded at the corners", () => { var c = Snowed(1800, Box(100, 300, 900, 800)); Check(c.HeightAt(1, 104) < c.HeightAt(1, 500) * 0.5f, "square edge"); });
+Test("caps: none on maximised windows or menus", () =>
+{ Check(Snowed(300, Box(0, 0, 1920, 1040)).HeightAt(1, 500) == 0, "maximised"); Check(Snowed(300, Box(100, 300, 900, 800, holds: false)).HeightAt(1, 500) == 0, "menu"); });
+Test("caps: hidden where another window lies on top", () =>
+{ var c = Snowed(120, Box(400, 100, 700, 900, 2), Box(100, 300, 900, 800, 1)); Check(c.HeightAt(1, 550) == 0, "drawn over the front window"); Check(c.HeightAt(1, 200) > 2, "missing beside it"); });
+Test("caps: moving a window shakes the snow off", () =>
+{ var c = Snowed(200, Box(100, 300, 900, 800)); Check(c.Falling == 0, "falls early"); c.SetWindows([Box(140, 320, 940, 820)]); Check(c.HeightAt(1, 500) == 0 && c.Falling > 30, $"{c.HeightAt(1, 500)} / {c.Falling}"); for (int i = 0; i < 100; i++) c.Advance(0.05f, 0, 1, 0, true); Check(c.Falling == 0, "crumbs never land"); });
+Test("caps: closing or minimising drops the snow", () => { var c = Snowed(200, Box(100, 300, 900, 800)); c.SetWindows([]); Check(c.Falling > 30 && c.HeightAt(1, 500) == 0, "stays in the air"); });
+Test("caps: resizing keeps the rest of the snow", () => { var c = Snowed(200, Box(100, 300, 900, 800)); float h = c.HeightAt(1, 300); c.SetWindows([Box(100, 300, 700, 800)]); Near(c.HeightAt(1, 300), h - 0.1f, h + 0.1f, "height"); Check(c.HeightAt(1, 800) == 0, "beyond the edge"); });
+// One straight pass of the mouse along the cap at the given speed.
+void Sweep(SnowCaps c, float speed, int passes = 1, float y = 290) { for (int p = 0; p < passes; p++) for (float x = 300; x < 700; x += speed * Dt) c.Brush(x, y, Math.Min(700, x + speed * Dt), y, Dt); }
+Test("brush: resting or creeping mouse leaves the snow alone", () =>
+{ var c = Snowed(600, Box(100, 300, 900, 800)); float h = c.HeightAt(1, 500); for (int i = 0; i < 600; i++) c.Brush(500, 290, 500, 290, Dt); Sweep(c, 60); Check(c.HeightAt(1, 500) > h - 0.5f, $"{h} -> {c.HeightAt(1, 500)}"); });
+Test("brush: calm passes wear it down layer by layer", () =>
+{ var c = Snowed(600, Box(100, 300, 900, 800)); float h = c.HeightAt(1, 500); Sweep(c, 500); float one = c.HeightAt(1, 500); Near(one / h, 0.6f, 0.95f, "after one pass"); Sweep(c, 500, 9); Check(c.HeightAt(1, 500) < h * 0.35f, $"after ten: {c.HeightAt(1, 500)} of {h}"); });
+Test("brush: one hard swipe clears most of it and throws crumbs", () =>
+{ var c = Snowed(600, Box(100, 300, 900, 800)); float h = c.HeightAt(1, 500); Sweep(c, 3000); Check(c.HeightAt(1, 500) < h * 0.35f, $"{c.HeightAt(1, 500)} of {h}"); Check(c.Falling > 20, "no crumbs"); Near(c.HeightAt(1, 200), h * 0.6f, h * 1.5f, "untouched part"); });
+Test("brush: only near the snow, and a cursor jump does nothing", () =>
+{ var c = Snowed(600, Box(100, 300, 900, 800)); float h = c.HeightAt(1, 500); Sweep(c, 3000, 3, 500); Sweep(c, 3000, 3, 150); c.Brush(-900, 290, 1800, 290, Dt); Check(c.HeightAt(1, 500) == h, "touched"); });
+Test("caps: switching off clears them", () => { var c = Snowed(200, Box(100, 300, 900, 800)); c.Advance(0.05f, 0, 1, 0, false); Check(c.HeightAt(1, 500) == 0, "left"); });
+
+WindowBox Bar(int top = 1040) => new(9, 0, top, 1920, 1080, true, 216);
+float Mean(SnowCaps c) { float s = 0; for (int x = 5; x < 1920; x += 10) s += c.HeightAt(9, x); return s / 192; }
+void Go(SnowCaps c, float seconds, Action<float>? each = null, bool calm = true) { for (float t = 0; t < seconds; t += 0.02f) { c.Advance(0.02f, 0, 1, 0, true, calm); each?.Invoke(t); } }
+Test("drift: grows on the taskbar over many minutes, to about 20 % of the screen", () =>
+{ var c = Snowed(120, Bar()); Near(Mean(c), 8, 40, "2 min"); c = new SnowCaps(1); c.SetWindows([Bar()]); float max = 0; for (int i = 0; i < 40000; i++) { c.Advance(0.05f, 0, 1, 0, true, false); max = Math.Max(max, c.HeightAt(9, 900)); } Near(max, 170, 217, "tallest"); });
+Test("drift: snow shaken off a window lands on the taskbar under it", () =>
+{ var c = Snowed(300, Box(400, 500, 1000, 800), Bar()); float under = c.HeightAt(9, 700), beside = c.HeightAt(9, 1600); c.SetWindows([Bar()]); Go(c, 3); Check(c.HeightAt(9, 700) - under > 8, $"{under} -> {c.HeightAt(9, 700)}"); Check(c.HeightAt(9, 1600) - beside < 3, "landed elsewhere"); });
+Test("drift: sweeping pushes the snow aside and off the edge", () =>
+{ var c = Snowed(400, Bar()); float all = Mean(c); for (int p = 0; p < 12; p++) for (float x = 0; x < 1920; x += 40) c.Brush(x, 1030, x + 40, 1030, Dt); Check(Mean(c) < all * 0.3f, $"{all} -> {Mean(c)}"); });
+Test("drift: the mouse gathers snow into a heap without losing it", () =>
+{
+    var c = Snowed(400, Bar()); float all = Mean(c), mid = c.HeightAt(9, 960);
+    for (int p = 0; p < 5; p++) { for (float x = 300; x < 900; x += 12) c.Brush(x, 1030, x + 12, 1030, Dt); for (float x = 1620; x > 1020; x -= 12) c.Brush(x, 1030, x - 12, 1030, Dt); }
+    float heap = 0; for (int x = 860; x < 1060; x += 10) heap = Math.Max(heap, c.HeightAt(9, x));
+    Check(heap > mid * 2.2f, $"no heap: {mid} -> {heap}"); Check(c.HeightAt(9, 500) < mid * 0.45f, $"trail {c.HeightAt(9, 500)}"); Go(c, 3); Near(Mean(c) / all, 0.9f, 1.12f, "snow kept");
+});
+Test("drift: a hard swipe throws little", () =>
+{ var c = Snowed(400, Bar()); float all = Mean(c); for (float x = 300; x < 1500; x += 50) c.Brush(x, 1030, x + 50, 1030, Dt); Check(Mean(c) > all * 0.8f, $"in the air at once: {all} -> {Mean(c)}"); Go(c, 3); Check(Mean(c) > all * 0.9f, $"lost: {Mean(c)}"); });
+Test("drift: skimming the top does not dig to the bottom", () =>
+{ var c = Snowed(700, Bar()); float h = c.HeightAt(9, 900); Check(h > 100, "low"); for (int p = 0; p < 10; p++) for (float x = 600; x < 1200; x += 12) c.Brush(x, 1040 - 80, x + 12, 1040 - 80, Dt); Check(c.HeightAt(9, 900) > 55, $"dug to {c.HeightAt(9, 900)}"); });
+Test("drift: one cloud blows both monitors clean", () =>
+{
+    var two = new[] { Bar(), new WindowBox(8, 1920, 1040, 3840, 1080, true, 216) }; var c = Snowed(300, two); c.CallWind(1); c.Advance(0.02f, 0, 1, 0, true);
+    var a = c.Blowing(new RectangleF(0, 0, 1920, 1080)); var b = c.Blowing(new RectangleF(1920, 0, 1920, 1080));
+    Check(a.Time >= 0 && b.Time == a.Time && a.Dir == b.Dir, "not one wind"); Check(a.Offset == 0 && b.Offset == 1920 && a.Span == 3840, $"{a.Offset} {b.Offset} {a.Span}");
+    Go(c, 6.5f); Check(c.HeightAt(9, 900) < 3 && c.HeightAt(8, 2800) < 3, "snow left");
+});
+Test("drift: grabbing the taskbar and shaking clears it, plain dragging does not", () =>
+{
+    var c = Snowed(400, Bar()); float all = Mean(c); void Hand(float x, float y, bool down) => c.Hand(x, y, down);
+    Hand(500, 1060, true); for (int i = 0; i < 40; i++) Hand(500 + i * 10, 1060, true); Hand(900, 1060, false); Check(Mean(c) > all * 0.95f, "one drag");
+    Hand(500, 700, true); for (int i = 0; i < 200; i++) Hand(500 + 60 * MathF.Sin(i * 0.5f), 700, true); Hand(500, 700, false); Check(Mean(c) > all * 0.95f, "shook something else");
+    Hand(500, 1060, true); for (int i = 0; i < 110; i++) Hand(500 + 60 * MathF.Sin(i * 0.5f), 1060, true); Check(Mean(c) < all * 0.1f, $"{all} -> {Mean(c)}");
+});
+Test("drift: a full one calls the cartoon wind, which clears everything once", () =>
+{
+    var c = new SnowCaps(1); c.SetWindows([Bar()]); var v = new RectangleF(0, 0, 1920, 1080); float t = 0; while (c.Blowing(v).Time < 0 && t < 4000) { c.Advance(0.05f, 0, 1, 0, true); t += 0.05f; }
+    Near(t, 300, 2400, "seconds until the wind"); Near(Mean(c), 160, 217, "height at that moment"); Go(c, 1.5f); Check(Mean(c) > 140, "blew before inhaling"); Go(c, 5.5f); Check(Mean(c) < 3, $"left {Mean(c)}"); Check(c.Blowing(v).Time < 0, "cloud stays");
+});
+Test("drift: no wind while the screen is frozen", () => { var c = new SnowCaps(1); c.SetWindows([Bar()]); for (int i = 0; i < 40000; i++) { c.Advance(0.05f, 0, 1, 0, true, false); Check(c.Blowing(new RectangleF(0, 0, 1920, 1080)).Time < 0, "blows"); } });
+Test("drift: Start menu in front hides that part", () => { var c = Snowed(300, Box(0, 400, 600, 1040, 5, false) with { Popup = true }, Bar()); Check(c.HeightAt(9, 300) == 0 && c.HeightAt(9, 1000) > 5, "covers the menu"); });
+
+Test("drift: lies over maximised windows, but not over a fullscreen film", () =>
+{ var c = Snowed(200, Box(0, 0, 1920, 1040, 5, false), Bar()); Check(c.HeightAt(9, 900) > 5, "no drift"); c = Snowed(200, Box(0, 0, 1920, 1080, 5, false), Bar()); Check(c.HeightAt(9, 900) == 0, "covers the film"); });
+
+string dir = Path.Combine(Path.GetTempPath(), "snowfall-test-" + Environment.ProcessId); Directory.CreateDirectory(dir);
+Test("settings round trip", () =>
+{ var p = Path.Combine(dir, "a.json"); new Settings { Music = false, Strength = 2, FreezeSpeed = 0 }.Save(p); var s = Settings.Load(p); Check(!s.Music && s.Strength == 2 && s.FreezeSpeed == 0 && s.Snow, "lost"); });
+Test("broken or silly settings fall back", () =>
+{
+    var p = Path.Combine(dir, "b.json"); File.WriteAllText(p, "{oops"); Check(Settings.Load(p).Strength == 1, "corrupt"); File.WriteAllText(p, "null"); Check(Settings.Load(p).Strength == 1, "null");
+    File.WriteAllText(p, "{\"Strength\":99,\"FreezeSpeed\":-4}"); var s = Settings.Load(p); Check(s.Strength is >= 0 and <= 2 && s.FreezeSpeed is >= 0 and <= 2, "range");
+    Check(Settings.Load(Path.Combine(dir, "none.json")).Enabled, "missing");
+});
+Test("unwritable settings do not throw", () => Check(!new Settings().Save(Path.Combine(dir, "no", "such", "x.json")), "claimed success"));
+Directory.Delete(dir, true);
+
+const int Win = 0x5B, L = 0x4C, Ctrl = 0xA2, Alt = 0xA4, A = 0x41;
+Test("ice swallows typing and clicks", () =>
+{ var g = new GuardRules(); g.Engage([]); Check(g.OnKey(A, true).Swallow && g.OnKey(A, false).Swallow && g.OnButton(1, true).Swallow && g.OnButton(1, false).Swallow, "leaked"); });
+Test("Win+L passes", () => { var g = new GuardRules(); g.Engage([]); Check(!g.OnKey(Win, true).Swallow && !g.OnKey(L, true).Swallow && !g.OnKey(L, false).Swallow && !g.OnKey(Win, false).Swallow, "blocked"); });
+Test("Win or Alt alone is masked, so no menu opens", () => { var g = new GuardRules(); g.Engage([]); g.OnKey(Win, true); Check(g.OnKey(Win, false).Mask, "start menu"); g.OnKey(Alt, true); Check(g.OnKey(Alt, false).Mask, "alt menu"); });
+Test("own hotkeys pass, others with Ctrl+Alt do not", () =>
+{ var g = new GuardRules(); g.Engage([]); g.OnKey(Ctrl, true); g.OnKey(Alt, true); foreach (int k in new[] { 0x53, 0x46, 0x58, 0x26, 0x28 }) Check(!g.OnKey(k, true).Swallow, $"{k:x}"); Check(g.OnKey(A, true).Swallow, "Ctrl+Alt+A leaked"); });
+Test("release of a key or button held before the ice passes once", () =>
+{ var g = new GuardRules(); g.Engage([A, 1]); Check(g.OnKey(A, true).Swallow, "repeat leaked"); Check(!g.OnKey(A, false).Swallow, "stuck key"); Check(g.OnKey(A, false).Swallow, "twice"); Check(!g.OnButton(1, false).Swallow, "stuck button"); });
+Test("press let through (film running), release in ice: nothing sticks", () =>
+{ var g = new GuardRules(); g.Engage([]); g.OnKey(A, true, blocking: false); g.OnButton(1, true, blocking: false); Check(!g.OnKey(A, false).Swallow, "stuck key"); Check(!g.OnButton(1, false).Swallow, "stuck button"); });
+Test("holding a key is not effort", () => { var g = new GuardRules(); g.Engage([]); Check(g.OnKey(A, true).Effort > 0, "press"); Check(g.OnKey(A, true).Effort == 0, "repeat"); g.OnKey(A, false); Check(g.OnKey(A, true).Effort > 0, "again"); });
+
+// Opens the real overlay for a moment, so only on request: dotnet run --project Snowfall.Tests -- live
+if (args.Contains("live"))
+{
+    skip = false;
+    var ui = new Thread(() =>
+    {
+        var app = new Snowfall.App(); var file = Path.Combine(AppContext.BaseDirectory, "settings.json");
+        ToolStripMenuItem Item(string t) => app.TrayMenu.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == t);
+        void Flag(string t, Func<Settings, bool> get) => Test("tray: " + t, () =>
+        { bool was = get(app.Current); Item(t).PerformClick(); Check(get(app.Current) != was && Item(t).Checked != was && get(Settings.Load(file)) != was, "no change"); Item(t).PerformClick(); Check(get(app.Current) == was, "not back"); });
+        Flag("Всё включено", s => s.Enabled); Flag("Снегопад", s => s.Snow); Flag("Реакция на музыку", s => s.Music); Flag("Заметание на пиках", s => s.Whiteout); Flag("Снежные шапки на окнах", s => s.Caps); Flag("Сугроб на панели задач", s => s.Drift); Flag("Заморозка", s => s.Freeze); Flag("Не морозить при полноэкранном видео", s => s.SkipFullscreen);
+        void Choice(string t, Func<Settings, int> get) => Test("tray: " + t, () =>
+        { foreach (int k in new[] { 0, 2, 1 }) { ((ToolStripMenuItem)Item(t).DropDownItems[k]).PerformClick(); Check(get(app.Current) == k && ((ToolStripMenuItem)Item(t).DropDownItems[k]).Checked, "choice " + k); } });
+        Choice("Сила снега", s => s.Strength); Choice("Время заморозки", s => s.FreezeSpeed);
+        Test("tray: freeze now, then switching freeze off melts at once", () => { Item("Заморозить сейчас").PerformClick(); Check(app.World.Stage == Stage.Ice, "no ice"); Item("Заморозка").PerformClick(); Check(app.World.Stage == Stage.None, "ice left"); Item("Заморозка").PerformClick(); });
+        Test("live: snow lies on a real window, survives, and falls when the window moves", () =>
+        {
+            using var other = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("powershell", "-NoProfile -WindowStyle Hidden -Command \"Add-Type -AssemblyName System.Windows.Forms; $f=New-Object Windows.Forms.Form; $f.Text='Snow test'; $f.StartPosition='Manual'; $f.Bounds='2100,300,800,300'; $f.TopMost=$true; $t=New-Object Windows.Forms.Timer; $t.Interval=15000; $t.add_Tick({ $f.Left+=60; $t.Interval=2500; if($f.Left -gt 2200){$f.Close()} }); $t.Start(); [void]$f.ShowDialog()\"") { CreateNoWindow = true })!;
+            void Pump(double s) { var w = System.Diagnostics.Stopwatch.StartNew(); while (w.Elapsed.TotalSeconds < s) { Application.DoEvents(); Thread.Sleep(5); } }
+            WindowBox? Find() => WindowScout.Look().Cast<WindowBox?>().FirstOrDefault(b => b!.Value.Holds && b.Value.L is > 2090 and < 2130 && b.Value.R - b.Value.L is > 700 and < 810);
+            WindowBox? box = null; for (int i = 0; i < 120 && box == null; i++) { Pump(0.2); box = Find(); }
+            Check(box != null, "window not found"); long id = box!.Value.Id; Pump(0.3); app.World.GrowCaps(200); Pump(0.5);
+            var me = System.Diagnostics.Process.GetCurrentProcess(); double cpu = me.TotalProcessorTime.TotalSeconds; Pump(4); me.Refresh();
+            Console.WriteLine($"     cpu {(me.TotalProcessorTime.TotalSeconds - cpu) / 4 / Environment.ProcessorCount * 100:0.0}% of the PC");
+            foreach (var bar in WindowScout.Look().Where(b => b.Drift > 0)) Console.WriteLine($"     taskbar {bar.L},{bar.T}: drift {app.World.CapAt(bar.Id, bar.L + 960):0} px of {bar.Drift:0}");
+            Check(WindowScout.Look().Any(b => b.Drift > 0 && app.World.CapAt(b.Id, b.L + 960) > 15), "no drift on the taskbar");
+            Check(app.World.CapAt(id, 2500) > 8, $"height {app.World.CapAt(id, 2500)}");
+            if (Environment.GetEnvironmentVariable("SNOW_PIC") is { } pic) { using var b = new Bitmap(860, 180); using (var g = Graphics.FromImage(b)) g.CopyFromScreen(2070, 240, 0, 0, b.Size); b.Save(pic); }
+            float most = 99; for (int i = 0; i < 160 && most > 1; i++) { Pump(0.1); most = Math.Min(most, app.World.CapAt(id, 2500)); } Check(most <= 1, $"still {most}"); other.WaitForExit(6000);
+        });
+        Test("live: called wind clears the taskbars", () =>
+        {
+            var t = System.Diagnostics.Stopwatch.StartNew(); Item("Позвать ветер").PerformClick(); while (t.Elapsed.TotalSeconds < 6.3) { Application.DoEvents(); Thread.Sleep(5); }
+            foreach (var b in WindowScout.Look().Where(b => b.Drift > 0)) Check(app.World.CapAt(b.Id, b.L + 960) < 3, $"left {app.World.CapAt(b.Id, b.L + 960)}");
+        });
+        Test("tray: exit", () => { bool done = false; app.ThreadExit += (_, _) => done = true; Item("Выход").PerformClick(); Check(done, "still running"); });
+    });
+    ui.SetApartmentState(ApartmentState.STA); ui.Start(); ui.Join();
+}
+
+Console.WriteLine($"{passed} passed, {failed} failed");
+return failed == 0 ? 0 : 1;
+
+partial class Program { static double idle; }

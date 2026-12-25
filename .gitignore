@@ -1,0 +1,8 @@
+bin/
+obj/
+dist/
+.vs/
+*.user
+__pycache__/
+# working notes, not for publishing
+docs/superpowers/

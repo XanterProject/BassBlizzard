@@ -1,0 +1,127 @@
+using Microsoft.Win32;
+using Snowfall.Core;
+using Snowfall.Platform;
+using Snowfall.Render;
+using Timer = System.Windows.Forms.Timer;
+namespace Snowfall;
+
+sealed class App : ApplicationContext
+{
+    sealed class HotkeyWindow : NativeWindow { public Action<int>? Pressed; public HotkeyWindow() => CreateHandle(new CreateParams()); protected override void WndProc(ref Message m) { if (m.Msg == Native.WM_HOTKEY) Pressed?.Invoke((int)m.WParam); base.WndProc(ref m); } }
+
+    readonly string _path = Path.Combine(AppContext.BaseDirectory, "settings.json");
+    readonly Settings _s; readonly NotifyIcon _tray; readonly HotkeyWindow _keys = new(); readonly InputGuard _guard = new(); readonly AudioListener _audio;
+    readonly Timer _tick = new() { Interval = 30 }, _rebuild = new() { Interval = 1200 };
+    readonly Icon _on = SnowIcon(Color.White), _off = SnowIcon(Color.FromArgb(120, 130, 140)); readonly List<Action> _refresh = new();
+    volatile World _world = null!; List<ScreenRenderer> _screens = new(); Rectangle[] _bounds = []; long _uiTick, _lastSound = -100000, _lastSlow, _lastTick; uint _lastInput; Stage _stage; bool _locked, _odd; string _films = "";
+    readonly bool _stats = Environment.GetEnvironmentVariable("SNOWFALL_STATS") == "1"; long _statAt; int[] _statFrames = [];
+
+    public App()
+    {
+        _s = Settings.Load(_path); Build();
+        _audio = new AudioListener((rms, bass, dt) => _world.PushAudio(rms, bass, dt));
+        _guard.Healthy = () => { long now = Environment.TickCount64; if (now - Interlocked.Read(ref _uiTick) > 1800) return false; foreach (var r in _screens) if (now - r.LastFrame > 1800) return false; return true; };
+        _tray = new NotifyIcon { Text = "Снегопад", ContextMenuStrip = Menu(), Visible = true }; _tray.DoubleClick += (_, _) => Toggle(); Refresh();
+        Hotkeys();
+        _tick.Tick += (_, _) => Tick(); _tick.Start();
+        _rebuild.Tick += (_, _) => { _rebuild.Stop(); Log.Write("Displays changed or PC resumed"); Build(); };
+        SystemEvents.DisplaySettingsChanged += OnDisplays; SystemEvents.PowerModeChanged += OnPower; SystemEvents.SessionSwitch += OnSession;
+    }
+
+    void Build()
+    {
+        var old = _screens; _screens = new(); foreach (var r in old) r.Dispose();
+        _bounds = Screen.AllScreens.Select(s => s.Bounds).ToArray(); var area = _bounds.Aggregate(Rectangle.Union);
+        _world = new World(area, _s) { Idle = Native.IdleSeconds, Cursor = () => Native.GetCursorPos(out var p) ? new PointF(p.X, p.Y) : null, MouseDown = () => Native.GetAsyncKeyState(SystemInformation.MouseButtonsSwapped ? 2 : 1) < 0 }; _world.SetFilms(Views(), new bool[_bounds.Length]);
+        _screens = _bounds.Select(b => new ScreenRenderer(b, _world) { Paused = _locked }).ToList(); _statFrames = new int[_screens.Count];
+    }
+    RectangleF[] Views() => _bounds.Select(b => (RectangleF)b).ToArray();
+
+    void OnDisplays(object? o, EventArgs e) { _rebuild.Stop(); _rebuild.Start(); }
+    void OnPower(object? o, PowerModeChangedEventArgs e) { if (e.Mode == PowerModes.Resume) { _rebuild.Stop(); _rebuild.Start(); } }
+    void OnSession(object? o, SessionSwitchEventArgs e)
+    {
+        if (e.Reason == SessionSwitchReason.SessionLock) { _locked = true; _world.Thaw(); } else if (e.Reason == SessionSwitchReason.SessionUnlock) _locked = false; else return;
+        foreach (var r in _screens) r.Paused = _locked;
+    }
+
+    void Tick()
+    {
+        long now = Environment.TickCount64; float dt = Math.Min(0.2f, (now - _lastTick) / 1000f); _lastTick = now; Interlocked.Exchange(ref _uiTick, now);
+        bool ice = _world.WatchesInput && !_locked; _guard.Swallow = _world.BlocksInput; _guard.Set(ice);
+        float effort = _guard.TakeEffort(); uint input = Native.LastInputTick();
+        // Windows hides input meant for administrator windows from hooks, but its time still moves: let that melt the ice too.
+        if (ice && input != _lastInput && now - _guard.LastSeen > 1000) effort += 0.3f * dt;
+        _lastInput = input; if (effort > 0) _world.AddEffort(effort);
+        foreach (var r in _screens) r.UpdateCapture(_locked ? default : _world.Read([], r.View));
+        if (_world.Stage is var st && st != _stage) { Log.Write($"Stage {_stage} -> {st}"); _stage = st; }
+        if ((_odd = !_odd) && !_locked && _s.Enabled && _s.Snow && (_s.Caps || _s.Drift)) _world.SetWindows(WindowScout.Look(_s.Caps, _s.Drift));
+        if (now - _lastSlow < 500) return; _lastSlow = now;
+
+        if (_world.Playing) _lastSound = now;
+        bool film = _s.SkipFullscreen && now - _lastSound < 20000;
+        var films = film ? FullscreenDetector.Covered(_bounds) : new bool[_bounds.Length]; _world.SetFilms(Views(), films);
+        string seen = string.Join(",", films); if (seen != _films) { Log.Write("Fullscreen video per monitor: " + seen); _films = seen; }
+        if (_s.Enabled) foreach (var r in _screens) r.Window.KeepOnTop();
+        if (_stats && now - _statAt > 2000)
+        {
+            Log.Write($"fps {string.Join("/", _screens.Select((r, i) => { int d = r.Frames - _statFrames[i]; _statFrames[i] = r.Frames; return (d * 1000.0 / (now - _statAt)).ToString("0"); }))} paint/present ms {string.Join(" ", _screens.Select(r => $"{r.PaintMs:0.0}/{r.PresentMs:0}"))} storm {_world.Storm:0.00} playing {_world.Playing} cpu {System.Diagnostics.Process.GetCurrentProcess().TotalProcessorTime.TotalSeconds:0.0}s"); _statAt = now;
+        }
+    }
+
+    // ---- tray and hotkeys ----
+    void Changed() { if (!_s.Save(_path)) Log.Write("Settings not saved"); Refresh(); }
+    void Refresh() { foreach (var a in _refresh) a(); _tray.Icon = _s.Enabled ? _on : _off; _tray.Text = _s.Enabled ? "Снегопад" : "Снегопад (выключен)"; }
+    void Toggle() { _s.Enabled = !_s.Enabled; if (!_s.Enabled) _world.Thaw(); Changed(); }
+    void Strength(int by) { _s.Strength = Math.Clamp(_s.Strength + by, 0, 2); Changed(); }
+    void Freeze() { if (!_s.Enabled) { _s.Enabled = true; Changed(); } _world.FreezeNow(); }
+
+    internal ContextMenuStrip TrayMenu => _tray.ContextMenuStrip!;
+    internal Settings Current => _s;
+    internal World World => _world;
+
+    ContextMenuStrip Menu()
+    {
+        var m = new ContextMenuStrip();
+        void Flag(string text, Func<bool> get, Action<bool> set, Action? after = null)
+        { var i = new ToolStripMenuItem(text); i.Click += (_, _) => { set(!get()); after?.Invoke(); Changed(); }; _refresh.Add(() => { i.Checked = get(); i.Enabled = _s.Enabled; }); m.Items.Add(i); }
+        void Choice(string text, string[] names, Func<int> get, Action<int> set)
+        {
+            var top = new ToolStripMenuItem(text); m.Items.Add(top);
+            for (int k = 0; k < names.Length; k++) { int v = k; var i = new ToolStripMenuItem(names[k]); i.Click += (_, _) => { set(v); Changed(); }; top.DropDownItems.Add(i); _refresh.Add(() => i.Checked = get() == v); }
+        }
+        void Act(string text, string keys, Action a) { var i = new ToolStripMenuItem(text) { ShortcutKeyDisplayString = keys }; i.Click += (_, _) => a(); m.Items.Add(i); }
+        var all = new ToolStripMenuItem("Всё включено") { ShortcutKeyDisplayString = "Ctrl+Alt+S" }; all.Click += (_, _) => Toggle(); _refresh.Add(() => all.Checked = _s.Enabled); m.Items.Add(all); m.Items.Add(new ToolStripSeparator());
+        Flag("Снегопад", () => _s.Snow, v => _s.Snow = v); Flag("Реакция на музыку", () => _s.Music, v => _s.Music = v); Flag("Заметание на пиках", () => _s.Whiteout, v => _s.Whiteout = v);
+        Flag("Снежные шапки на окнах", () => _s.Caps, v => _s.Caps = v); Flag("Сугроб на панели задач", () => _s.Drift, v => _s.Drift = v); Flag("Заморозка", () => _s.Freeze, v => _s.Freeze = v, () => _world.Thaw()); Flag("Не морозить при полноэкранном видео", () => _s.SkipFullscreen, v => _s.SkipFullscreen = v);
+        m.Items.Add(new ToolStripSeparator());
+        Choice("Сила снега", ["Слабо", "Средне", "Сильно"], () => _s.Strength, v => _s.Strength = v);
+        Choice("Время заморозки", ["Быстро (30 с, 1 и 2 мин)", "Обычно (1, 2 и 4 мин)", "Долго (3, 6 и 12 мин)"], () => _s.FreezeSpeed, v => _s.FreezeSpeed = v);
+        m.Items.Add(new ToolStripSeparator());
+        Act("Позвать ветер", "", () => _world.CallWind()); Act("Заморозить сейчас", "Ctrl+Alt+F", Freeze); Act("Выход", "", ExitThread); return m;
+    }
+
+    void Hotkeys()
+    {
+        (string name, uint vk, Action run)[] all = [("S", 0x53, Toggle), ("F", 0x46, Freeze), ("X", 0x58, () => _world.Thaw()), ("↑", 0x26, () => Strength(1)), ("↓", 0x28, () => Strength(-1))];
+        _keys.Pressed = id => { if (id >= 0 && id < all.Length) all[id].run(); };
+        var busy = new List<string>(); for (int i = 0; i < all.Length; i++) if (!Native.RegisterHotKey(_keys.Handle, i, 0x4003, all[i].vk)) busy.Add("Ctrl+Alt+" + all[i].name);
+        if (busy.Count == 0) return; Log.Write("Busy hotkeys: " + string.Join(", ", busy));
+        _tray.ShowBalloonTip(6000, "Снегопад", "Заняты другой программой: " + string.Join(", ", busy) + ". Остальное работает, всё есть в меню.", ToolTipIcon.Info);
+    }
+
+    static Icon SnowIcon(Color c)
+    {
+        using var b = new Bitmap(32, 32); using var g = Graphics.FromImage(b); g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias; g.TranslateTransform(16, 16);
+        using var shade = new Pen(Color.FromArgb(150, 30, 70, 120), 5.5f); using var p = new Pen(c, 2.8f);
+        foreach (var pen in new[] { shade, p }) for (int i = 0; i < 6; i++) { g.DrawLine(pen, 0, 0, 0, -14); g.DrawLine(pen, 0, -7, 4.5f, -11.5f); g.DrawLine(pen, 0, -7, -4.5f, -11.5f); g.RotateTransform(60); }
+        return Icon.FromHandle(b.GetHicon());
+    }
+
+    protected override void ExitThreadCore()
+    {
+        _tick.Stop(); _rebuild.Stop(); _guard.Dispose(); _tray.Visible = false; SystemEvents.DisplaySettingsChanged -= OnDisplays; SystemEvents.PowerModeChanged -= OnPower; SystemEvents.SessionSwitch -= OnSession;
+        for (int i = 0; i < 5; i++) Native.UnregisterHotKey(_keys.Handle, i);
+        _audio.Dispose(); foreach (var r in _screens) r.Dispose(); base.ExitThreadCore();
+    }
+}
