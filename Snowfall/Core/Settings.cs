@@ -9,6 +9,7 @@ public sealed class Settings
     public bool Whiteout { get; set; } = true;
     public bool Caps { get; set; } = true;
     public bool Drift { get; set; } = true;
+    public bool Shovel { get; set; } = true;
     public bool Shake { get; set; } = true;
     public bool Freeze { get; set; } = true;
     public bool SkipFullscreen { get; set; } = true;

@@ -17,7 +17,7 @@ public sealed unsafe class Painter : IDisposable
     [StructLayout(LayoutKind.Sequential)]
     struct Constants
     {
-        public Vector2 Res, Origin; public float Storm, Whiteout, Snow, Level, Crack, Shatter, HasDesk, FogShift, FogTime, BlowTime, BlowDir, BlowY, BlowOffset, BlowSpan, ToolX, ToolY, ToolTurn, ToolAlpha, Pad0, Pad1;
+        public Vector2 Res, Origin; public float Storm, Whiteout, Snow, Level, Crack, Shatter, HasDesk, FogShift, FogTime, BlowTime, BlowDir, BlowY, BlowOffset, BlowSpan, ToolX, ToolY, ToolTurn, ToolAlpha, ToolLoad, Pad1;
         public fixed float Seeds[FrostGeometry.Seeds * 4];
     }
 
@@ -118,7 +118,7 @@ public sealed unsafe class Painter : IDisposable
         var c = new Constants
         {
             Res = new(_w, _h), Origin = _origin, Storm = f.Fog, Whiteout = f.Whiteout, Snow = f.Snow, Level = level, Crack = f.Crack, Shatter = f.Shatter,
-            HasDesk = _hasDesk ? 1 : 0, FogShift = f.FogShift, FogTime = f.FogTime, BlowTime = f.BlowTime, BlowDir = f.BlowDir, BlowY = f.BlowY, BlowOffset = f.BlowOffset, BlowSpan = f.BlowSpan, ToolX = f.ToolX, ToolY = f.ToolY, ToolTurn = f.ToolTurn, ToolAlpha = f.ToolAlpha
+            HasDesk = _hasDesk ? 1 : 0, FogShift = f.FogShift, FogTime = f.FogTime, BlowTime = f.BlowTime, BlowDir = f.BlowDir, BlowY = f.BlowY, BlowOffset = f.BlowOffset, BlowSpan = f.BlowSpan, ToolX = f.ToolX, ToolY = f.ToolY, ToolTurn = f.ToolTurn, ToolAlpha = f.ToolAlpha, ToolLoad = f.ToolLoad
         };
         for (int i = 0; i < _seeds.Length; i++) { c.Seeds[i * 4] = _seeds[i].X; c.Seeds[i * 4 + 1] = _seeds[i].Y; c.Seeds[i * 4 + 2] = _seeds[i].Z; }
         var m = _ctx.Map(_cb, MapMode.WriteDiscard); *(Constants*)m.DataPointer = c; _ctx.Unmap(_cb);

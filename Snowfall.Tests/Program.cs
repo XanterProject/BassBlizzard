@@ -227,30 +227,41 @@ Test("drift: grows on the taskbar over many minutes, to about 20 % of the screen
 { var c = Snowed(120, Bar()); Near(Mean(c), 8, 40, "2 min"); c = new SnowCaps(1); c.SetWindows([Bar()]); float max = 0; for (int i = 0; i < 40000; i++) { c.Advance(0.05f, 0, 1, 0, true, false); max = Math.Max(max, c.HeightAt(9, 900)); } Near(max, 170, 217, "tallest"); });
 Test("drift: snow shaken off a window lands on the taskbar under it", () =>
 { var c = Snowed(300, Box(400, 500, 1000, 800), Bar()); float under = c.HeightAt(9, 700), beside = c.HeightAt(9, 1600); c.SetWindows([Bar()]); Go(c, 3); Check(c.HeightAt(9, 700) - under > 8, $"{under} -> {c.HeightAt(9, 700)}"); Check(c.HeightAt(9, 1600) - beside < 3, "landed elsewhere"); });
-Test("drift: sweeping pushes the snow aside and off the edge", () =>
-{ var c = Snowed(400, Bar()); float all = Mean(c); for (int p = 0; p < 12; p++) for (float x = 0; x < 1920; x += 40) c.Brush(x, 1030, x + 40, 1030, Dt); Check(Mean(c) < all * 0.4f, $"{all} -> {Mean(c)}"); });
-Test("drift: the mouse gathers snow into a heap without losing it", () =>
+void Dig(SnowCaps c, float from, float to, float speed, float y, float rest = 0, Action? each = null)
 {
-    var c = Snowed(400, Bar()); float all = Mean(c), mid = c.HeightAt(9, 960);
-    for (int p = 0; p < 5; p++) { for (float x = 300; x < 900; x += 12) c.Brush(x, 1030, x + 12, 1030, Dt); for (float x = 1620; x > 1020; x -= 12) c.Brush(x, 1030, x - 12, 1030, Dt); }
-    float heap = 0; for (int x = 860; x < 1060; x += 10) heap = Math.Max(heap, c.HeightAt(9, x));
-    Check(heap > mid * 2.2f, $"no heap: {mid} -> {heap}"); Check(c.HeightAt(9, 500) < mid * 0.45f, $"trail {c.HeightAt(9, 500)}"); Go(c, 3); Near(Mean(c) / all, 0.9f, 1.12f, "snow kept");
-});
-void Push(SnowCaps c, float from, float to, float speed, float y, Action? each = null) { float s = MathF.Sign(to - from) * speed * Dt; for (float x = from; (to - x) * s > 0; x += s) { c.Brush(x, y, x + s, y, Dt); c.Advance(Dt, 0, 1, 0, true); each?.Invoke(); } }
+    float s = MathF.Sign(to - from) * speed * Dt, x = from; c.Carry(from, y, Dt, true); void Step(float next) { c.Brush(x, y, next, y, Dt); c.Carry(next, y, Dt, true); c.Advance(Dt, 0, 1, 0, true); x = next; each?.Invoke(); }
+    while ((to - x) * s > 0) Step(x + s); for (float t = 0; t < rest; t += Dt) Step(x);
+}
 float Steepest(SnowCaps c) { float m = 0; for (int x = 9; x < 1905; x += 6) m = Math.Max(m, MathF.Abs(c.HeightAt(9, x + 6) - c.HeightAt(9, x))); return m; }
+float Top(SnowCaps c, int a, int b) { float t = 0; for (int x = a; x < b; x += 6) t = Math.Max(t, c.HeightAt(9, x)); return t; }
 float Sum(SnowCaps c, int a, int b) { float s = 0; for (int x = a; x < b; x += 6) s += c.HeightAt(9, x); return s; }
-Test("drift: pushed snow stays a smooth slope at any speed, no spikes", () =>
-{ foreach (float v in new[] { 300f, 900, 2500, 6000 }) { var c = Snowed(500, Bar()); float worst = 0; Push(c, 300, 1500, v, 1015, () => worst = Math.Max(worst, Steepest(c))); Check(worst < 16, $"{v} px/s: step of {worst} px between neighbours"); } });
-Test("drift: a pass through a big heap takes a part of it, the rest stays", () =>
+SnowCaps Heaped() { var c = Snowed(500, Bar()); for (int p = 0; p < 8; p++) { Dig(c, 500, 900, 900, 1012, 1.3f); Dig(c, 1420, 1020, 900, 1012, 1.3f); } Go(c, 2); return c; }
+Test("drift: snow goes onto the shovel, no wall of it grows ahead", () =>
 {
-    var c = Snowed(500, Bar()); for (int p = 0; p < 6; p++) { Push(c, 300, 900, 900, 1015); Push(c, 1620, 1020, 900, 1015); } Go(c, 1);
-    float top = 0; for (int x = 800; x < 1120; x += 6) top = Math.Max(top, c.HeightAt(9, x)); Check(top > 100, $"heap only {top}");
-    float before = Sum(c, 780, 1140); Push(c, 700, 1250, 900, 1015); Go(c, 1); float left = Sum(c, 780, 1140) / before; Near(left, 0.55f, 0.95f, "share of the heap that stayed");
+    var c = Snowed(500, Bar()); float all = Sum(c, 3, 1917), was = Top(c, 100, 1800), ahead = 0; Dig(c, 300, 800, 700, 1012, 0, () => ahead = Math.Max(ahead, Top(c, 100, 1800)));
+    Check(c.Load > SnowCaps.Full * 0.7f, $"load {c.Load}"); Check(ahead < was + 6, $"wall {was} -> {ahead}"); Check(c.HeightAt(9, 350) < c.HeightAt(9, 1200) * 0.8f, "no track"); Near((Sum(c, 3, 1917) + c.Load) / all, 0.97f, 1.05f, "snow kept");
 });
+Test("drift: a stop pours the load out into a heap right there", () =>
+{ var c = Snowed(500, Bar()); float was = c.HeightAt(9, 930), all = Sum(c, 3, 1917); Dig(c, 300, 900, 700, 1012, 1.5f); Go(c, 1.5f); Check(c.Load == 0, $"left {c.Load}"); Check(Top(c, 860, 1040) > was + 25, $"{was} -> {Top(c, 860, 1040)}"); Near(Sum(c, 3, 1917) / all, 0.96f, 1.05f, "snow kept"); });
+Test("drift: turning back throws the load on ahead", () =>
+{ var c = Snowed(500, Bar()); float was = Sum(c, 1000, 1500); Dig(c, 300, 900, 1200, 1012); float load = c.Load; Dig(c, 900, 878, 1200, 1012); Check(c.Load < load * 0.3f, $"kept {c.Load} of {load}"); Go(c, 2); Check(Sum(c, 1000, 1500) > was + load * 0.4f, "did not fly on"); });
+Test("drift: with the shovel off the mouse leaves the drift alone, the taskbar can still be shaken", () =>
+{
+    var c = Snowed(400, Bar()); float all = Mean(c); for (float x = 300; x < 900; x += 12) { c.Brush(x, 1012, x + 12, 1012, Dt, false); c.Carry(x + 12, 1012, Dt, false); } Check(Mean(c) == all && c.Load == 0 && c.ToolAlpha == 0, "touched");
+    c.Hand(500, 1060, true); for (int i = 0; i < 110; i++) c.Hand(500 + 60 * MathF.Sin(i * 0.5f), 1060, true); Check(Mean(c) < all * 0.1f, "cannot be shaken");
+});
+Test("drift: a small jerk back does not spill", () => { var c = Snowed(500, Bar()); Dig(c, 300, 800, 700, 1012); float load = c.Load; Dig(c, 800, 790, 700, 1012); Check(c.Load >= load, $"{load} -> {c.Load}"); });
+Test("drift: the load can be lifted and carried over the desktop", () =>
+{ var c = Snowed(500, Bar()); Dig(c, 300, 800, 700, 1012); float load = c.Load; for (int i = 0; i < 40; i++) { c.Carry(800 + i * 10, 1012 - i * 15, Dt, true); c.Advance(Dt, 0, 1, 0, true); } Check(c.Load == load && c.ToolAlpha == 1, "lost on the way"); float was = Top(c, 1150, 1400); for (int i = 0; i < 80; i++) { c.Carry(1190, 427, Dt, true); c.Advance(Dt, 0, 1, 0, true); } Go(c, 2.5f); Check(Top(c, 1150, 1400) > was + 15, "did not fall on the taskbar"); });
+Test("drift: switched off, the shovel lets go and hides", () => { var c = Snowed(500, Bar()); Dig(c, 300, 800, 700, 1012); for (int i = 0; i < 30; i++) c.Carry(800, 1012, Dt, false); Check(c.Load == 0 && c.ToolAlpha == 0, "still there"); });
+Test("drift: snow stays a smooth slope at any speed, no spikes", () =>
+{ foreach (float v in new[] { 300f, 900, 2500, 6000 }) { var c = Snowed(500, Bar()); float worst = 0; for (int k = 0; k < 2; k++) Dig(c, 300, 1500, v, 1015, 1, () => worst = Math.Max(worst, Steepest(c))); Check(worst < 16, $"{v} px/s: step of {worst} px between neighbours"); } });
+Test("drift: loads gather into a heap, and one pass takes only a part of it", () =>
+{ var c = Heaped(); float top = Top(c, 800, 1120); Check(top > 110, $"heap only {top}"); float before = Sum(c, 780, 1140); Dig(c, 700, 1300, 900, 1012); Near(Sum(c, 780, 1140) / before, 0.55f, 0.97f, "share of the heap that stayed"); });
 Test("drift: a heap at the seam of two monitors slides over to the other one", () =>
 {
-    var c = Snowed(300, Bar(), new WindowBox(8, 1920, 1040, 3840, 1080, true, 216)); float was = c.HeightAt(8, 1935); for (int p = 0; p < 6; p++) Push(c, 1000, 1850, 900, 1015); Go(c, 2);
-    float l = c.HeightAt(9, 1917), r = c.HeightAt(8, 1923); Check(r > was + 15, $"nothing came over: {was} -> {r}"); Check(MathF.Abs(l - r) < 7, $"cliff {l} | {r}");
+    var c = Snowed(300, Bar(), new WindowBox(8, 1920, 1040, 3840, 1080, true, 216)); float was = c.HeightAt(8, 1935); for (int p = 0; p < 8; p++) Dig(c, 1500 - p * 60, 1860, 900, 1012, 1.3f); Go(c, 2);
+    float l = c.HeightAt(9, 1917), q = c.HeightAt(8, 1923); Check(q > was + 15, $"nothing came over: {was} -> {q}"); Check(MathF.Abs(l - q) < 7, $"cliff {l} | {q}");
 });
 int Kicks(float seconds, Func<float, (float, float)> sound) { var m = new StormMeter(); int n = 0; for (float t = 0; t < seconds; t += 0.02f) { var (rms, bass) = sound(t); m.Push(rms, bass, 0.02f); m.Advance(0.02f); if (m.TakeKick() > 0) n++; } return n; }
 Test("bass: every hit of a 120 bpm kick shakes once", () => { int n = Kicks(10, t => t % 0.5f < 0.08f ? (0.3f, 0.25f) : (0.12f, 0.02f)); Check(n is >= 17 and <= 20, $"{n} kicks"); });
@@ -267,23 +278,41 @@ Test("drift: bass gathers snow into even mounds, wider for a lower note", () =>
     }
     int low = Mounds(40, out float a), high = Mounds(110, out float b); Check(a is > 8 and < 60 && b > 5, $"relief {a} / {b}"); Check(high > low * 1.6f && low >= 4, $"{low} mounds at 40 Hz, {high} at 110 Hz");
 });
+Test("drift: bass leaves no pits and the snow lies still between hits", () =>
+{
+    var c = Snowed(500, Bar()); var v = new CapVertex[24000]; float pit = 0, still = 0; var last = new float[320];
+    for (int i = 0; i < 600; i++)
+    {
+        c.Tune(60, Dt); if (i % 45 == 0) c.Bump(0.8f); c.Advance(Dt, 0, 1, 0, true); int n = c.Write(v, new RectangleF(0, 0, 1920, 1080), 1); if (i < 90) { for (int j = 0; j < 319; j++) last[j] = v[j * 6].Y; continue; }
+        for (int x = 303; x < 1600; x += 6) pit = Math.Max(pit, (c.HeightAt(9, x - 6) + c.HeightAt(9, x + 6)) / 2 - c.HeightAt(9, x));
+        for (int j = 0; j < 319; j++) { if (i % 45 > 25) still = Math.Max(still, MathF.Abs(v[j * 6].Y - last[j])); last[j] = v[j * 6].Y; }
+    }
+    Check(pit < 0.9f && still < 0.35f, $"pit {pit} px, movement per frame at rest {still} px");
+});
 Test("drift: bass makes powder jump, flattens a heap and loses almost no snow", () =>
 {
-    var c = Snowed(500, Bar()); for (int p = 0; p < 8; p++) { Push(c, 300, 900, 900, 1015); Push(c, 1620, 1020, 900, 1015); } Go(c, 2); float Top() { float t = 0; for (int x = 700; x < 1220; x += 6) t = Math.Max(t, c.HeightAt(9, x)); return t; }
-    float top = Top(), all = Mean(c); c.Bump(1); Check(c.Falling > 5, "no powder"); for (int i = 0; i < 40; i++) { c.Bump(1); Go(c, 0.4f); } Go(c, 2); Check(Top() < top - 5, $"heap {top} -> {Top()}"); Near(Mean(c) / all, 0.93f, 1.1f, "snow kept");
+    var c = Heaped();
+    float top = Top(c, 700, 1220), all = Mean(c); c.Bump(1); Check(c.Falling > 5, "no powder"); for (int i = 0; i < 40; i++) { c.Bump(1); Go(c, 0.4f); } Go(c, 2); Check(Top(c, 700, 1220) < top - 5, $"heap {top} -> {Top(c, 700, 1220)}"); Near(Mean(c) / all, 0.93f, 1.1f, "snow kept");
 });
 Test("drift: the shovel shows only over snow on the taskbar", () =>
 { var c = Snowed(400, Bar()); float h = c.HeightAt(9, 900); Check(c.Diggable(900, 1040 - h / 2, false) == 1040, "not over snow"); Check(c.Diggable(900, 500, false) == null && c.Diggable(900, 1070, false) == null, "shown elsewhere"); c = new SnowCaps(1); c.SetWindows([Bar()]); Check(c.Diggable(900, 1035, false) == null, "shown without snow"); });
-Test("drift: a hard swipe throws little", () =>
-{ var c = Snowed(400, Bar()); float all = Mean(c); for (float x = 300; x < 1500; x += 50) c.Brush(x, 1030, x + 50, 1030, Dt); Check(Mean(c) > all * 0.8f, $"in the air at once: {all} -> {Mean(c)}"); Go(c, 3); Check(Mean(c) > all * 0.9f, $"lost: {Mean(c)}"); });
 Test("drift: skimming the top does not dig to the bottom", () =>
-{ var c = Snowed(700, Bar()); float h = c.HeightAt(9, 900); Check(h > 100, "low"); for (int p = 0; p < 10; p++) for (float x = 600; x < 1200; x += 12) c.Brush(x, 1040 - 80, x + 12, 1040 - 80, Dt); Check(c.HeightAt(9, 900) > 38, $"dug to {c.HeightAt(9, 900)}"); });
+{ var c = Snowed(700, Bar()); float h = c.HeightAt(9, 900); Check(h > 100, "low"); for (int p = 0; p < 10; p++) Dig(c, 600, 1200, 900, 1040 - 80); Check(c.HeightAt(9, 900) > 38, $"dug to {c.HeightAt(9, 900)}"); });
 Test("drift: one cloud blows both monitors clean", () =>
 {
     var two = new[] { Bar(), new WindowBox(8, 1920, 1040, 3840, 1080, true, 216) }; var c = Snowed(300, two); c.CallWind(1); c.Advance(0.02f, 0, 1, 0, true);
     var a = c.Blowing(new RectangleF(0, 0, 1920, 1080)); var b = c.Blowing(new RectangleF(1920, 0, 1920, 1080));
     Check(a.Time >= 0 && b.Time == a.Time && a.Dir == b.Dir, "not one wind"); Check(a.Offset == 0 && b.Offset == 1920 && a.Span == 3840, $"{a.Offset} {b.Offset} {a.Span}");
     Go(c, 6.5f); Check(c.HeightAt(9, 900) < 3 && c.HeightAt(8, 2800) < 3, "snow left");
+});
+Test("drift: the wind takes both monitors even with a menu open over one taskbar", () =>
+{
+    foreach (float at in new[] { 1500f, 3400 })
+    {
+        var two = new[] { Bar(), new WindowBox(8, 1920, 1040, 3840, 1080, true, 216) }; var c = Snowed(300, two); c.SetWindows([Box((int)at, 700, (int)at + 420, 1045, 5, false) with { Popup = true }, .. two]);
+        c.CallWind(1); c.Advance(0.02f, 0, 1, 0, true); var a = c.Blowing(new RectangleF(0, 0, 1920, 1080)); var b = c.Blowing(new RectangleF(1920, 0, 1920, 1080));
+        Check(a.Time >= 0 && b.Time >= 0 && a.Span == 3840, $"menu at {at}: {a.Time} {b.Time}"); Go(c, 6.5f); Check(c.HeightAt(9, 900) < 3 && c.HeightAt(8, 2800) < 3, "snow left");
+    }
 });
 Test("drift: grabbing the taskbar and shaking clears it, plain dragging does not", () =>
 {
@@ -335,14 +364,14 @@ if (args.Contains("live"))
     var ui = new Thread(() =>
     {
         var app = new Snowfall.App(); var file = Path.Combine(AppContext.BaseDirectory, "settings.json");
-        ToolStripMenuItem Item(string t) => app.TrayMenu.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == t);
+        ToolStripMenuItem Item(string t) => app.TrayMenu.Items.OfType<ToolStripMenuItem>().SelectMany(i => i.DropDownItems.OfType<ToolStripMenuItem>().Prepend(i)).Single(i => i.Text == t);
         void Flag(string t, Func<Settings, bool> get) => Test("tray: " + t, () =>
         { bool was = get(app.Current); Item(t).PerformClick(); Check(get(app.Current) != was && Item(t).Checked != was && get(Settings.Load(file)) != was, "no change"); Item(t).PerformClick(); Check(get(app.Current) == was, "not back"); });
-        Flag("Всё включено", s => s.Enabled); Flag("Снегопад", s => s.Snow); Flag("Реакция на музыку", s => s.Music); Flag("Заметание на пиках", s => s.Whiteout); Flag("Снежные шапки на окнах", s => s.Caps); Flag("Сугроб на панели задач", s => s.Drift); Flag("Тряска снега от баса", s => s.Shake); Flag("Заморозка", s => s.Freeze); Flag("Не морозить при полноэкранном видео", s => s.SkipFullscreen);
+        Flag("Всё включено", s => s.Enabled); Flag("Падающий снег", s => s.Snow); Flag("Буря под музыку", s => s.Music); Flag("Белая мгла на громких местах", s => s.Whiteout); Flag("Снег на окнах", s => s.Caps); Flag("Сугроб на панели задач", s => s.Drift); Flag("Лопатка", s => s.Shovel); Flag("Снег подпрыгивает от баса", s => s.Shake); Flag("Экран замерзает без движения", s => s.Freeze); Flag("Не замерзать, пока видео на весь экран", s => s.SkipFullscreen);
         void Choice(string t, Func<Settings, int> get) => Test("tray: " + t, () =>
         { foreach (int k in new[] { 0, 2, 1 }) { ((ToolStripMenuItem)Item(t).DropDownItems[k]).PerformClick(); Check(get(app.Current) == k && ((ToolStripMenuItem)Item(t).DropDownItems[k]).Checked, "choice " + k); } });
-        Choice("Сила снега", s => s.Strength); Choice("Время заморозки", s => s.FreezeSpeed);
-        Test("tray: freeze now, then switching freeze off melts at once", () => { Item("Заморозить сейчас").PerformClick(); Check(app.World.Stage == Stage.Ice, "no ice"); Item("Заморозка").PerformClick(); Check(app.World.Stage == Stage.None, "ice left"); Item("Заморозка").PerformClick(); });
+        Choice("Сколько снега", s => s.Strength); Choice("Когда замерзает экран", s => s.FreezeSpeed);
+        Test("tray: freeze now, then switching freeze off melts at once", () => { Item("Заморозить сейчас").PerformClick(); Check(app.World.Stage == Stage.Ice, "no ice"); Item("Экран замерзает без движения").PerformClick(); Check(app.World.Stage == Stage.None, "ice left"); Item("Экран замерзает без движения").PerformClick(); });
         Test("live: snow lies on a real window, survives, and falls when the window moves", () =>
         {
             using var other = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("powershell", "-NoProfile -WindowStyle Hidden -Command \"Add-Type -AssemblyName System.Windows.Forms; $f=New-Object Windows.Forms.Form; $f.Text='Snow test'; $f.StartPosition='Manual'; $f.Bounds='2100,300,800,300'; $f.TopMost=$true; $t=New-Object Windows.Forms.Timer; $t.Interval=15000; $t.add_Tick({ $f.Left+=60; $t.Interval=2500; if($f.Left -gt 2200){$f.Close()} }); $t.Start(); [void]$f.ShowDialog()\"") { CreateNoWindow = true })!;

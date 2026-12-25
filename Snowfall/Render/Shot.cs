@@ -22,13 +22,13 @@ static class Shot
         var caps = new SnowCaps(3); var boxes = new[] { new WindowBox(3, 620, 200, 1240, 520, true), new WindowBox(1, 60, 60, 920, 960, true), new WindowBox(2, 1000, 60, 1860, 960, true), new WindowBox(9, 0, h - 40, w, h, true, V(9) + V(11) + V(12) > 0 ? h * 0.2f : 0), new WindowBox(8, V(10) > 0 ? -w : w, h - 40, V(10) > 0 ? 0 : 2 * w, h, true, V(9) + V(11) + V(12) > 0 && V(10) >= 0 ? h * 0.2f : 0) };
         for (float t = 0; t < V(7); t += 0.05f) { caps.SetWindows(boxes); caps.Advance(0.05f, V(2), 1, 60, true); }
         if (V(8) > 0) for (float x = 250; x < 480; x += V(8) / 75) caps.Brush(x, 48, x + V(8) / 75, 48, 1 / 75f);
-        for (float t = 0, x = 200; t < V(11); t += 1 / 75f, x = x > 1100 ? 200 : x + 12) { caps.Brush(x, 1012, x + 12, 1012, 1 / 75f); toolX = x + 12; caps.Advance(1 / 75f, V(2), 1, 60, true); } // pushes snow to the right, again and again
+        for (float t = 0, x = 200; t < V(11); t += 1 / 75f, x = x > 1100 ? 200 : x + 12) { caps.Brush(x, 1012, x + 12, 1012, 1 / 75f); caps.Carry(x + 12, 1012, 1 / 75f, true); toolX = x + 12; caps.Advance(1 / 75f, V(2), 1, 60, true); } // pushes snow to the right, again and again
         for (float t = 0; t < V(12); t += 0.02f) { caps.Tune(V(13), 0.02f); if (t % 0.5f < 0.02f) caps.Bump(0.8f); caps.Advance(0.02f, V(2), 1, 60, true); } // bass
         if (V(12) > 0) { caps.Bump(1); for (int i = 0; i < 4; i++) caps.Advance(0.01f, V(2), 1, 60, true); }
         if (V(9) > 0) { caps.CallWind(1); for (float t = 0; t < V(9); t += 0.01f) caps.Advance(0.01f, V(2), 1, 60, true); } else if (V(12) == 0) for (int i = 0; i < 6; i++) caps.Advance(1 / 60f, V(2), 1, 60, true);
         var verts = new CapVertex[24000]; int nv = caps.Write(verts, new(0, 0, w, h), 1);
         (f.BlowTime, f.BlowDir, f.BlowY, f.BlowOffset, f.BlowSpan) = caps.Blowing(new(0, 0, w, h));
-        if (toolX > 0) (f.ToolX, f.ToolY, f.ToolTurn, f.ToolAlpha) = (toolX, 1008, 1, 1);
+        if (toolX > 0) (f.ToolX, f.ToolY, f.ToolTurn, f.ToolAlpha, f.ToolLoad) = (caps.ToolX, caps.ToolY, caps.ToolTurn, caps.ToolAlpha, caps.Load / SnowCaps.Full);
         f.FlakeCount = caps.WriteCrumbs(buf, sim.Write(buf, new(0, 0, w, h), 1), new(0, 0, w, h), 1); p.SetDesktop(desk);
         using var tex = dev.CreateTexture2D(new Texture2DDescription(Format.B8G8R8A8_UNorm, w, h, 1, 1, BindFlags.RenderTarget)); using var rtv = dev.CreateRenderTargetView(tex);
         p.WaitForIce(); p.Paint(f, buf, rtv, verts, nv);

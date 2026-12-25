@@ -6,7 +6,7 @@ cbuffer Frame : register(b0)
     float Crack, Shatter, HasDesk, FogShift;
     float FogTime, BlowTime, BlowDir, BlowY;
     float BlowOffset, BlowSpan, ToolX, ToolY;
-    float ToolTurn, ToolAlpha, Pad0, Pad1;
+    float ToolTurn, ToolAlpha, ToolLoad, Pad1;
     float4 Seeds[SEEDS];
 };
 Texture2D Fern : register(t0);
@@ -268,22 +268,40 @@ float4 WindPS(Full i) : SV_Target
     c.rgb *= c.a; return c;
 }
 
-// ---------- the shovel at the mouse, seen from the side; +x is where it pushes ----------
+// ---------- the shovel at the mouse with its load, seen from the side; +x is where it goes ----------
 float4 ToolPS(Full i) : SV_Target
 {
     static const float3 Line = float3(0.13, 0.20, 0.38);
-    float2 p = i.uv * Res - float2(ToolX, ToolY); if (abs(p.x) > 125 || p.y < -130 || p.y > 50) return 0;
+    float2 px = i.uv * Res, p = px - float2(ToolX, ToolY); if (abs(p.x) > 150 || p.y < -140 || p.y > 40) return 0;
     float turn = ToolTurn < 0 ? -1 : 1; p.x *= turn / max(0.22, abs(ToolTurn)); float4 c = 0;
-    float2 a = float2(-10, -8), b = float2(-74, -92), along = normalize(b - a), side = float2(-along.y, along.x);
+    float2 a = float2(-46, -10), b = float2(-112, -88), along = normalize(b - a), side = float2(-along.y, along.x);
     float stick = seg(p, a, b) - 4.2, grip = seg(p, b - side * 15, b + side * 15) - 5.5;
     ink(c, stick - 2.6, Line, 1); ink(c, stick, lerp(float3(0.93, 0.70, 0.42), float3(0.74, 0.48, 0.26), saturate(dot(p - a, side) / 8 + 0.5)), 1);
-    ink(c, grip - 2.6, Line, 1); ink(c, grip, float3(0.95, 0.33, 0.30), 1); ink(c, seg(p, b - side * 11 + along * 2, b + side * 9 + along * 2) - 1.2, float3(1, 0.68, 0.64), 1);
-    float2 q = p - float2(56, 0); float ang = atan2(q.y, -q.x), lim = 0.60; float2 e = 64 * float2(-cos(lim), sin(lim) * sign(q.y));
-    float blade = (abs(ang) < lim ? abs(length(q) - 64) : length(q - e)) - 5.5;                 // a hollow plate
-    float collar = seg(p, float2(-10, -8), float2(-24, -26)) - 7;
-    ink(c, min(collar, blade) - 2.6, Line, 1); ink(c, collar, float3(0.80, 0.22, 0.24), 1); ink(c, blade, lerp(float3(0.98, 0.42, 0.36), float3(0.80, 0.20, 0.24), saturate((p.y + 34) / 68)), 1);
-    ink(c, max(blade, 25 - p.y), float3(0.80, 0.86, 0.94), 1);                                  // steel edge
-    ink(c, max(abs(length(q) - 62.5) - 1.1, (abs(ang + 0.12) - 0.36) * 64), float3(1, 0.72, 0.66), 1);
+    float2 w = float2(dot(p - a, along), dot(p - a, side));                                      // along and across the handle
+    ink(c, max(abs(w.y - 1.1 * sin(w.x * 0.11) - 0.8) - 0.35, stick + 1), float3(0.56, 0.35, 0.19), 0.75); ink(c, max(abs(w.y + 1.9 + 0.7 * sin(w.x * 0.16 + 2)) - 0.3, stick + 1), float3(0.62, 0.40, 0.22), 0.6);
+    ink(c, ell(w, float2(58, 0.6), float2(3.4, 1.7)), float3(0.52, 0.32, 0.17), 0.8);              // a knot in the wood
+    ink(c, max(stick - 0.8, abs(w.x - 88) - 5), Line, 1); ink(c, max(stick - 0.2, abs(w.x - 88) - 3), float3(0.80, 0.86, 0.94), 1); // steel band
+    ink(c, grip - 2.6, Line, 1); ink(c, grip, float3(0.95, 0.33, 0.30), 1); [loop] for (int g = -1; g <= 1; g++) ink(c, max(abs(dot(p - b, side) - g * 7) - 0.8, grip + 1.2), float3(0.68, 0.16, 0.20), 0.9);
+    ink(c, seg(p, b - side * 11 + along * 2, b + side * 9 + along * 2) - 1.2, float3(1, 0.68, 0.64), 1);
+    // the load: a mound that grows on the tray
+    float f = saturate(ToolLoad), floorY = 13 - 0.0035 * (p.x - 14) * (p.x - 14) * step(p.x, 14);
+    if (f > 0.01)
+    {
+        float rise = 74 * sqrt(f), wide = 30 + 26 * sqrt(f), lump = (noise(p / 11 + 40) - 0.5) * 7 + (noise(p / 4 + 9) - 0.5) * 2;
+        float u = (p.x - 6) / wide, crest = floorY - rise * sqrt(saturate(1 - u * u)) * (0.86 + 0.14 * sin(p.x * 0.11 + 1)); // surface over this x
+        float d = max(ell(p, float2(6, floorY), float2(wide, rise * (0.86 + 0.14 * sin(p.x * 0.11 + 1)))), p.y - floorY) + lump * 0.5 * saturate((floorY - p.y) / 10);
+        float deep = saturate((p.y - crest) / 46), lit = saturate(0.75 - 0.35 * u * turn);
+        float3 snow = lerp(float3(0.78, 0.87, 0.97), 1, lit); snow = lerp(snow, float3(0.68, 0.80, 0.94), deep * 0.55) + (hash((int2)px) - 0.5) * 0.02;
+        ink(c, d - 1.2, float3(0.60, 0.72, 0.87), 0.8); ink(c, d, snow, 1);
+    }
+    // the tray: a raised back, a flat bottom and a steel lip
+    float tray = min(min(seg(p, float2(-46, -14), float2(-34, 8)), seg(p, float2(-34, 8), float2(-16, 16))), seg(p, float2(-16, 16), float2(54, 17))) - 4.5;
+    float collar = seg(p, float2(-44, -8), float2(-60, -26)) - 6.5;
+    ink(c, min(collar, tray) - 2.6, Line, 1); ink(c, collar, float3(0.80, 0.22, 0.24), 1); ink(c, tray, lerp(float3(0.98, 0.42, 0.36), float3(0.80, 0.20, 0.24), saturate((p.y + 10) / 32)), 1);
+    ink(c, max(tray, 40 - p.x), float3(0.80, 0.86, 0.94), 1); ink(c, seg(p, float2(-12, 14.6), float2(34, 15.4)) - 0.9, float3(1, 0.72, 0.66), 1);
+    [loop] for (int e = 0; e < 4; e++) ink(c, max(abs(p.x + 8 - e * 13) - 0.8, max(tray + 0.6, 16.4 - p.y)), float3(0.62, 0.13, 0.18), 1); // ribs under the tray
+    ink(c, max(abs(p.x - 40) - 1, tray), Line, 0.9); ink(c, seg(p, float2(45, 15.4), float2(52, 15.6)) - 0.9, 1, 1); ink(c, length(p - float2(44, 18.6)) - 1, float3(0.45, 0.53, 0.66), 1);
+    [loop] for (int v = 0; v < 2; v++) { float2 at = float2(-47.5, -12) + float2(-9, -10.2) * v; ink(c, length(p - at) - 2.9, Line, 1); ink(c, length(p - at) - 2, float3(0.86, 0.90, 0.96), 1); ink(c, length(p - at + 0.7) - 0.7, 1, 1); } // rivets
     c.rgb *= c.a; return c * ToolAlpha;
 }
 

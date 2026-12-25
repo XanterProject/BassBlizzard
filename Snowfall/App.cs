@@ -82,21 +82,34 @@ sealed class App : ApplicationContext
 
     ContextMenuStrip Menu()
     {
-        var m = new ContextMenuStrip();
-        void Flag(string text, Func<bool> get, Action<bool> set, Action? after = null)
-        { var i = new ToolStripMenuItem(text); i.Click += (_, _) => { set(!get()); after?.Invoke(); Changed(); }; _refresh.Add(() => { i.Checked = get(); i.Enabled = _s.Enabled; }); m.Items.Add(i); }
+        // Switches sit in groups that stay open, so several can be flipped at once.
+        var m = new ContextMenuStrip(); var into = m.Items; bool stay = false; m.Opening += (_, _) => stay = false;
+        void Keep(ToolStripDropDown d) => d.Closing += (_, e) => { if (stay && e.CloseReason == ToolStripDropDownCloseReason.ItemClicked) e.Cancel = true; };
+        void Group(string text, Action fill) { var top = new ToolStripMenuItem(text); m.Items.Add(top); into = top.DropDownItems; fill(); into = m.Items; Keep(top.DropDown); _refresh.Add(() => top.Enabled = _s.Enabled); }
+        Keep(m);
+        void Flag(string text, Func<bool> get, Action<bool> set, Action? after = null, Func<bool>? needs = null)
+        { var i = new ToolStripMenuItem(text); i.Click += (_, _) => { set(!get()); after?.Invoke(); Changed(); }; _refresh.Add(() => { i.Checked = get(); i.Enabled = _s.Enabled && (needs?.Invoke() ?? true); }); i.MouseDown += (_, _) => stay = true; into.Add(i); }
         void Choice(string text, string[] names, Func<int> get, Action<int> set)
         {
             var top = new ToolStripMenuItem(text); m.Items.Add(top);
-            for (int k = 0; k < names.Length; k++) { int v = k; var i = new ToolStripMenuItem(names[k]); i.Click += (_, _) => { set(v); Changed(); }; top.DropDownItems.Add(i); _refresh.Add(() => i.Checked = get() == v); }
+            for (int k = 0; k < names.Length; k++) { int v = k; var i = new ToolStripMenuItem(names[k]); i.MouseDown += (_, _) => stay = false; i.Click += (_, _) => { set(v); Changed(); }; top.DropDownItems.Add(i); _refresh.Add(() => i.Checked = get() == v); }
         }
-        void Act(string text, string keys, Action a) { var i = new ToolStripMenuItem(text) { ShortcutKeyDisplayString = keys }; i.Click += (_, _) => a(); m.Items.Add(i); }
-        var all = new ToolStripMenuItem("Всё включено") { ShortcutKeyDisplayString = "Ctrl+Alt+S" }; all.Click += (_, _) => Toggle(); _refresh.Add(() => all.Checked = _s.Enabled); m.Items.Add(all); m.Items.Add(new ToolStripSeparator());
-        Flag("Снегопад", () => _s.Snow, v => _s.Snow = v); Flag("Реакция на музыку", () => _s.Music, v => _s.Music = v); Flag("Заметание на пиках", () => _s.Whiteout, v => _s.Whiteout = v);
-        Flag("Снежные шапки на окнах", () => _s.Caps, v => _s.Caps = v); Flag("Сугроб на панели задач", () => _s.Drift, v => _s.Drift = v); Flag("Тряска снега от баса", () => _s.Shake, v => _s.Shake = v); Flag("Заморозка", () => _s.Freeze, v => _s.Freeze = v, () => _world.Thaw()); Flag("Не морозить при полноэкранном видео", () => _s.SkipFullscreen, v => _s.SkipFullscreen = v);
+        void Act(string text, string keys, Action a) { var i = new ToolStripMenuItem(text) { ShortcutKeyDisplayString = keys }; i.MouseDown += (_, _) => stay = false; i.Click += (_, _) => a(); m.Items.Add(i); }
+        var all = new ToolStripMenuItem("Всё включено") { ShortcutKeyDisplayString = "Ctrl+Alt+S" }; all.MouseDown += (_, _) => stay = false; all.Click += (_, _) => Toggle(); _refresh.Add(() => all.Checked = _s.Enabled); m.Items.Add(all); m.Items.Add(new ToolStripSeparator());
+        Group("Музыка", () =>
+        {
+            Flag("Буря под музыку", () => _s.Music, v => _s.Music = v); bool Music() => _s.Music;
+            Flag("Белая мгла на громких местах", () => _s.Whiteout, v => _s.Whiteout = v, needs: Music); Flag("Снег подпрыгивает от баса", () => _s.Shake, v => _s.Shake = v, needs: Music);
+        });
+        Group("Эффекты", () =>
+        {
+            Flag("Падающий снег", () => _s.Snow, v => _s.Snow = v); Flag("Снег на окнах", () => _s.Caps, v => _s.Caps = v, needs: () => _s.Snow); Flag("Сугроб на панели задач", () => _s.Drift, v => _s.Drift = v, needs: () => _s.Snow);
+            Flag("Экран замерзает без движения", () => _s.Freeze, v => _s.Freeze = v, () => _world.Thaw()); Flag("Не замерзать, пока видео на весь экран", () => _s.SkipFullscreen, v => _s.SkipFullscreen = v, needs: () => _s.Freeze);
+        });
+        Flag("Лопатка", () => _s.Shovel, v => _s.Shovel = v, needs: () => _s.Snow && _s.Drift);
         m.Items.Add(new ToolStripSeparator());
-        Choice("Сила снега", ["Слабо", "Средне", "Сильно"], () => _s.Strength, v => _s.Strength = v);
-        Choice("Время заморозки", ["Быстро (30 с, 1 и 2 мин)", "Обычно (1, 2 и 4 мин)", "Долго (3, 6 и 12 мин)"], () => _s.FreezeSpeed, v => _s.FreezeSpeed = v);
+        Choice("Сколько снега", ["Слабо", "Средне", "Сильно"], () => _s.Strength, v => _s.Strength = v);
+        Choice("Когда замерзает экран", ["Быстро (30 с, 1 и 2 мин)", "Обычно (1, 2 и 4 мин)", "Долго (3, 6 и 12 мин)"], () => _s.FreezeSpeed, v => _s.FreezeSpeed = v);
         m.Items.Add(new ToolStripSeparator());
         Act("Позвать ветер", "", () => _world.CallWind()); Act("Заморозить сейчас", "Ctrl+Alt+F", Freeze); Act("Выход", "", ExitThread); return m;
     }
