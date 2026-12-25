@@ -1,0 +1,69 @@
+name: "🐞 Баг / Bug report"
+description: "Что-то сломалось или выглядит не так / Something is broken or looks wrong"
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Застрял во льду? **Ctrl+Alt+X** размораживает сразу. / Stuck in the ice? Press **Ctrl+Alt+X**.
+
+        Можно писать по-русски или по-английски. / Russian or English, both are fine.
+  - type: textarea
+    id: what
+    attributes:
+      label: "Что случилось / What happened"
+      description: "И как должно было быть. Скриншот или видео можно перетащить прямо сюда. Лёд на скриншоты не попадает, его снимай телефоном. / And what you expected. Drop a screenshot or video here. Ice is hidden from screenshots, use a phone."
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Как повторить / Steps to reproduce"
+      placeholder: |
+        1. Включил музыку
+        2. Потряс панель задач
+        3. ...
+  - type: dropdown
+    id: area
+    attributes:
+      label: "Где проблема / Area"
+      multiple: true
+      options:
+        - "Не запускается / Does not start"
+        - "Снег и ветер / Snow and wind"
+        - "Реакция на музыку / Music"
+        - "Шапки на окнах / Snow caps"
+        - "Сугроб и облако / Taskbar drift and cloud"
+        - "Заморозка и ввод / Freezing and input"
+        - "Трей и горячие клавиши / Tray and hotkeys"
+        - "Тормозит / Performance"
+        - "Другое / Other"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: "Версия программы / App version"
+      description: "Номер релиза, который ты скачал / The release you downloaded"
+      placeholder: "v1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: "Версия Windows / Windows version"
+      description: "Win+R → winver"
+      placeholder: "Windows 11 24H2"
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: "Видеокарта и мониторы / GPU and monitors"
+      placeholder: "RTX 4060, 2 × 1920×1080, 100 %"
+  - type: textarea
+    id: log
+    attributes:
+      label: "Лог / Log"
+      description: "Содержимое snowfall.log, он лежит рядом с программой. Issue видят все: перед отправкой просмотри лог, там есть названия видеокарты и наушников, а в ошибках могут быть пути к папкам. / Contents of snowfall.log next to the app. Issues are public: check it first, it names your GPU and audio device, and errors may include folder paths."
+      render: text
