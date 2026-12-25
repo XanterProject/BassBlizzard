@@ -5,12 +5,15 @@ public sealed class StormMeter
 {
     const float Silence = 0.002f, PeakEvery = 8f, PeakMax = 0.85f;
     float _ref = 0.02f, _level, _bass, _fast, _slow, _sinceData = 10, _sincePeak = PeakEvery, _heard;
-    bool _pendingPeak;
+    float _thud, _hum, _sinceKick = 1, _kick; bool _pendingPeak;
 
     public float Storm { get; private set; }
     public float Whiteout { get; private set; }
     public bool PeakStarted { get; private set; }
     public bool Playing => _sinceData < 1f && _level > Silence;
+
+    /// <summary>Strength of a bass hit since the last call, 0 if there was none.</summary>
+    public float TakeKick() { float k = _kick; _kick = 0; return k; }
 
     static float Follow(float v, float target, float dt, float tau) => v + (target - v) * (1 - MathF.Exp(-dt / tau));
 
@@ -25,6 +28,11 @@ public sealed class StormMeter
         _bass = Follow(_bass, bass, dt, 0.5f);
         _fast = Follow(_fast, rms, dt, 0.18f);
         _slow = Follow(_slow, rms, dt, 1.6f);
+        // A bass hit is a jump above the recent bass, so an even hum does not count.
+        _thud = Follow(_thud, bass, dt, 0.02f); _hum = Follow(_hum, bass, dt, 0.4f); _sinceKick += dt;
+        float punch = _thud / _ref;
+        if (rms > Silence && _heard > 0.5f && _thud > _hum * 1.35f && punch > 0.3f && _sinceKick > 0.18f)
+        { _sinceKick = 0; _kick = Math.Clamp(punch * (0.45f + 0.55f * Math.Clamp((20 * MathF.Log10(rms) + 40) / 28, 0, 1)), 0.2f, 1); }
         _heard = rms > Silence ? _heard + dt : 0;
         if (_heard > 3 && _fast > _slow * 1.35f && Storm > 0.4f && _sincePeak >= PeakEvery) _pendingPeak = true;
     }

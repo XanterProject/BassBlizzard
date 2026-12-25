@@ -20,7 +20,7 @@ public sealed class SnowCaps
     sealed class Cap
     {
         public WindowBox Box; public int First; public float[] H = [], Seen = []; public bool[] Open = [];
-        public float Wind = -1, Dir = 1, From, Span, Jolt; public bool Bar => Box.Drift > 0; public float Most => Bar ? Box.Drift : Tallest;
+        public float Wind = -1, Dir = 1, From, Span, Jolt, Thump; public bool Bar => Box.Drift > 0; public float Most => Bar ? Box.Drift : Tallest;
         public int Column(float x) => (int)MathF.Floor(x / Cell) - First;
     }
     struct Crumb { public float X, Y, VX, VY, Size, Rot, Life, Snow; } // Snow: what it adds where it lands, in column pixels
@@ -97,10 +97,11 @@ public sealed class SnowCaps
             if (p.Life <= 0) _crumbs.RemoveAt(i); else _crumbs[i] = p;
         }
         if (!on) { foreach (var c in _caps) Shed(c, 0, c.H.Length); return; }
+        _wall -= dt; Settle(Math.Clamp((int)MathF.Round(dt * 400), 1, 12));
         float rate = (0.10f + 0.22f * storm) * strength * dt;
         foreach (var c in _caps)
         {
-            var h = c.H; c.Jolt = Math.Max(0, c.Jolt - dt * 2.5f);
+            var h = c.H; c.Jolt = Math.Max(0, c.Jolt - dt * 2.5f); c.Thump = Math.Max(0, c.Thump - dt * 4);
             if (c.Bar && Gale(c, dt, calm)) continue;
             for (int j = 0; j < h.Length; j++)
             {
@@ -109,6 +110,7 @@ public sealed class SnowCaps
                 if (c.Open[j] && h[j] < top) h[j] += rate * (c.Bar ? 1.6f : 1) * (0.6f + 0.8f * Bumps(c.First + j)) * Math.Min(1, (top - h[j]) / 6 + 0.05f);
                 else if (h[j] > top && !c.Bar) h[j] = Math.Max(top, h[j] - 6 * dt);
             }
+            if (c.Thump > 0.05f) Gather(c, dt);
             float spread = Math.Min(0.24f, dt * 1.5f), prev = h[0]; // loose snow slumps into smooth hills
             for (int j = 1; j + 1 < h.Length; j++) { float now = h[j]; h[j] += (prev + h[j + 1] - 2 * now) * spread; prev = now; }
             // Strong wind tears powder off the tops.
@@ -146,12 +148,51 @@ public sealed class SnowCaps
     }
     public bool Holding => _held != null;
 
+    // Like sand on a singing plate (Chladni figures): the snow stands in a wave, and creeps to the places that keep still.
+    // The spacing jumps between a few sizes, as it does on a real plate.
+    static readonly float[] Spacings = [66, 96, 138, 192, 258]; int _mode = 2; float _modeFor;
+    /// <summary>Distance between mounds in pixels.</summary>
+    public float Spacing => Spacings[_mode];
+    public void Tune(float hertz, float dt)
+    {
+        if (hertz <= 0) return; float want = 9500 / hertz; int best = 0;
+        for (int i = 1; i < Spacings.Length; i++) if (MathF.Abs(MathF.Log(Spacings[i] / want)) < MathF.Abs(MathF.Log(Spacings[best] / want))) best = i;
+        _modeFor = best == _mode ? 0 : _modeFor + dt; if (_modeFor > 1.5f) { _mode = best; _modeFor = 0; }
+    }
+    float Phase(int column) => (column + 0.5f) * Cell / Spacing * MathF.PI;
+
+    void Gather(Cap c, float dt)
+    {
+        float give = Math.Min(1.5f, (c.Bar ? 70 : 30) * c.Thump * dt); var h = c.H;
+        for (int j = 0; j + 1 < h.Length; j++)
+        {
+            float q = give * MathF.Sin(2 * Phase(c.First + j) + MathF.PI * Cell / Spacing); // still places are where cos(phase) = 0
+            if (q > 0) { q = Math.Min(h[j] * 0.2f, q * Math.Min(1, h[j] / 12)); h[j] -= q; h[j + 1] += q; }
+            else { q = Math.Min(h[j + 1] * 0.2f, -q * Math.Min(1, h[j + 1] / 12)); h[j + 1] -= q; h[j] += q; }
+        }
+    }
+
+    /// <summary>A bass hit: a standing wave shakes the snow, powder jumps off the tops, steep slopes slump.</summary>
+    public void Bump(float strength)
+    {
+        strength = Math.Clamp(strength, 0, 1);
+        foreach (var c in _caps)
+        {
+            if (c.Wind >= 0) continue; c.Thump = Math.Max(c.Thump, strength);
+            for (int n = (int)(c.H.Length * strength * (c.Bar ? 0.05f : 0.03f) + R()); n > 0 && _crumbs.Count < MaxCrumbs / 2; n--)
+            {
+                int j = _rng.Next(c.H.Length); if (c.H[j] < 5 || c.Seen[j] < 0.9f) continue; c.H[j] -= 1.5f;
+                _crumbs.Add(new Crumb { X = (c.First + j + R()) * Cell, Y = c.Box.T - c.H[j] - 4, VX = (R() - 0.5f) * 90, VY = -(90 + 170 * R()) * (0.4f + 0.6f * strength), Size = 1.5f + 2.4f * R(), Rot = R() * 6, Life = 2, Snow = 1.5f });
+            }
+        }
+    }
+
     void Shake(Cap c)
     {
         c.Jolt = 1; float sum = 0;
         for (int j = 0; j < c.H.Length; j++)
         {
-            float cut = c.H[j] * (0.18f + 0.18f * R()) + 1; cut = Math.Min(cut, c.H[j]); c.H[j] -= cut; sum += c.H[j];
+            float cut = c.H[j] * (0.18f + 0.18f * Bumps(c.First + j + (int)(_clock * 40))) + 1; cut = Math.Min(cut, c.H[j]); c.H[j] -= cut; sum += c.H[j];
             if (c.Seen[j] > 0.5f && _crumbs.Count < MaxCrumbs && R() < cut * 0.06f)
                 _crumbs.Add(new Crumb { X = (c.First + j + R()) * Cell, Y = c.Box.T - c.H[j], VX = (R() - 0.5f) * 420, VY = -120 - 330 * R(), Size = 2.5f + 4.3f * R(), Rot = R() * 6, Life = 1.2f + R() });
         }
@@ -216,28 +257,88 @@ public sealed class SnowCaps
     }
     public void CallWind(float dir) { if (_caps.Exists(c => c.Wind >= 0)) return; if (_caps.Find(c => c.Bar && Clear(c)) is { } bar) Summon(bar, dir); }
 
-    /// <summary>
-    /// On a taskbar the mouse works like a hand: it moves snow ahead instead of destroying it, never digs below itself,
-    /// and what goes over the end lands on the neighbouring monitor's bar if there is one.
-    /// </summary>
-    void Shovel(Cap c, int j, float weight, float y, int push, float force)
+    /// <summary>Top of the taskbar whose snow the mouse can dig here, or null. Inside is true once the shovel is out, so it does not flicker at the border.</summary>
+    public float? Diggable(float x, float y, bool inside)
     {
-        if (push == 0) return; float floor = Math.Max(0, c.Box.T - y - 16), loose = c.H[j] - floor; if (loose <= 0) return;
-        float cut = Math.Min(loose, weight * (8 + loose * 1.6f)); c.H[j] -= cut;
-        float tossed = cut * 0.04f * force;
-        if (tossed > 0 && R() < tossed / 4.5f && _crumbs.Count < MaxCrumbs)
-            _crumbs.Add(new Crumb { X = (c.First + j + R()) * Cell, Y = c.Box.T - c.H[j] - cut - 4, VX = push * (60 + 160 * R()), VY = -60 - 110 * R(), Size = 1.8f + 4 * R(), Rot = R() * 6, Life = 3, Snow = 4.5f });
-        cut -= tossed; float most = c.Most * 1.6f;
-        for (int to = j + push * 4; cut > 0; to += push)
+        float extra = inside ? 26 : 4;
+        foreach (var c in _caps)
         {
-            if (to < 0 || to >= c.H.Length)
+            if (!c.Bar || c.Wind >= 0 || x < c.Box.L || x >= c.Box.R || y > c.Box.T + 12) continue;
+            float high = 0; for (int j = Math.Max(0, c.Column(x - Palm)); j <= Math.Min(c.H.Length - 1, c.Column(x + Palm)); j++) if (c.Seen[j] > 0.5f) high = Math.Max(high, c.H[j]);
+            if (high > (inside ? 4 : 10) && y > c.Box.T - high - extra) return c.Box.T;
+        }
+        return null;
+    }
+
+    /// <summary>The bar standing right beside this one, if any.</summary>
+    Cap? Beside(Cap c, int side) => _caps.Find(o => o.Bar && o != c && o.Wind < 0 && Math.Abs(side > 0 ? o.Box.L - c.Box.R : o.Box.R - c.Box.L) < 4 && Math.Abs(o.Box.T - c.Box.T) < 200);
+
+    /// <summary>
+    /// On a taskbar the mouse works like a round hand: it moves only the snow it touches. What lies above sinks down,
+    /// what is moved comes to rest just ahead of the hand, and Settle turns it into slopes.
+    /// </summary>
+    void Scoop(Cap c, float x, float y, float share, int push, float force)
+    {
+        if (push == 0) return; float moved = 0;
+        for (int j = Math.Max(0, c.Column(x - Palm)); j <= Math.Min(c.H.Length - 1, c.Column(x + Palm)); j++)
+        {
+            float off = ((c.First + j + 0.5f) * Cell - x) / Palm, near = 1 - off * off; if (near <= 0 || c.Seen[j] < 0.5f) continue;
+            float half = Palm * MathF.Sqrt(near), low = c.Box.T - y - half, high = c.Box.T - y + half; if (low < 14) low = 0;
+            float cut = (Math.Min(c.H[j], high) - low) * Math.Min(1, near * share * Bite); if (cut <= 0) continue;
+            c.H[j] -= cut; moved += cut;
+        }
+        if (moved <= 0) return; float tossed = moved * 0.04f * force;
+        if (tossed > 0 && R() < tossed / 4.5f && _crumbs.Count < MaxCrumbs)
+        {
+            int j = Math.Clamp(c.Column(x), 0, c.H.Length - 1); moved -= 4.5f * Math.Min(1, tossed / 4.5f);
+            _crumbs.Add(new Crumb { X = x + push * Palm * R(), Y = c.Box.T - c.H[j] - 4, VX = push * (60 + 160 * R()), VY = -60 - 110 * R(), Size = 1.8f + 4 * R(), Rot = R() * 6, Life = 3, Snow = 4.5f });
+        }
+        _wall = 0.12f; _wallWay = push; _wallAt = (int)MathF.Floor((x + push * 4) / Cell); Heap(c, x + push * Palm * 1.6f, moved, push);
+    }
+
+    /// <summary>Lays snow down as a soft mound. Over the end it lands on the neighbouring monitor's bar, or is gone.</summary>
+    void Heap(Cap c, float x, float amount, int push)
+    {
+        const int Wide = 5; float at = x / Cell - 0.5f; int mid = (int)MathF.Round(at); float sum = 0;
+        for (int g = mid - Wide; g <= mid + Wide; g++) sum += Math.Max(0, Wide - MathF.Abs(g - at));
+        for (int g = mid - Wide; g <= mid + Wide; g++)
+        {
+            float put = amount * Math.Max(0, Wide - MathF.Abs(g - at)) / sum; var to = c; int j = g - c.First;
+            for (; put > 0.001f; j += push)
             {
-                float x = push > 0 ? c.Box.R + 3 : c.Box.L - 3; var next = _caps.Find(o => o.Bar && o.Wind < 0 && x >= o.Box.L && x < o.Box.R && Math.Abs(o.Box.T - c.Box.T) < 200);
-                if (next == null) return; c = next; to = push > 0 ? 0 : c.H.Length - 1;
+                if (j < 0 || j >= to.H.Length)
+                { int side = j < 0 ? -1 : 1; if (Beside(to, side) is not { } next) break; j = side > 0 ? j - to.H.Length : j + next.H.Length; to = next; if (j < 0 || j >= to.H.Length) break; }
+                float fits = Math.Clamp(to.Most * Heaped - to.H[j], 0, put); to.H[j] += fits; put -= fits;
             }
-            float room = Math.Max(0, most - c.H[to]), put = Math.Min(room, cut); c.H[to] += put; cut -= put;
         }
     }
+
+    /// <summary>Loose snow cannot stand steeper than about 35 degrees: the rest slides down, also onto the next monitor.</summary>
+    void Settle(int passes)
+    {
+        for (int p = 0; p < passes; p++)
+        {
+            _flip = !_flip;
+            foreach (var c in _caps)
+            {
+                if (!c.Bar || c.Wind >= 0) continue; var h = c.H; float loose = 1 - 0.45f * c.Thump; // a shaken slope is less steep
+                for (int i = 0; i + 1 < h.Length; i++) { int j = _flip ? i : h.Length - 2 - i; Slide(ref h[j], ref h[j + 1], 0, loose * Rough[(c.First + j) & 4095], _wall > 0 && Math.Abs(c.First + j - _wallAt) <= Grip ? _wallWay : 0); }
+                if (_wall > 0) // rounds the crest in front of the shovel
+                    for (int j = Math.Max(1, _wallAt - c.First - 14); j < Math.Min(h.Length - 1, _wallAt - c.First + 15); j++) { float m = (h[j - 1] + h[j + 1] - 2 * h[j]) * 0.06f; h[j] += m; h[j - 1] -= m / 2; h[j + 1] -= m / 2; }
+                if (Beside(c, 1) is { } o) Slide(ref h[^1], ref o.H[0], o.Box.T - c.Box.T, 4);
+            }
+        }
+    }
+    static void Slide(ref float a, ref float b, float drop, float most, int held = 0) // held: the shovel supports snow that is higher on this side
+    {
+        float d = a + drop - b; // drop: how much lower the second bar lies
+        float left = most + (held < 0 ? Hold : 0), right = most + (held > 0 ? Hold : 0);
+        if (d > left) { float m = Math.Min(a, (d - left) * 0.45f); a -= m; b += m; } else if (d < -right) { float m = Math.Min(b, (-d - right) * 0.45f); b -= m; a += m; }
+    }
+    bool _flip; const float Palm = 38, Heaped = 3; // Heaped: far above what slopes allow, only a safety limit
+    // While the hand moves, it holds up some of the snow in front of it.
+    float _wall; int _wallAt, _wallWay; const float Hold = 9, Bite = 2; const int Grip = 7;
+    static readonly float[] Rough = Enumerable.Range(0, 4096).Select(i => 3.6f + 1.2f * Bumps(i * 2)).ToArray();
 
     /// <summary>
     /// The mouse as a soft brush. Each pass takes a thin layer; the faster the move, the bigger the bite.
@@ -253,14 +354,14 @@ public sealed class SnowCaps
         foreach (var c in _caps)
             for (int s = 0; s < steps; s++)
             {
-                float t = (s + 0.5f) / steps, x = x0 + dx * t, y = y0 + dy * t; if (c.Wind >= 0 || y < c.Box.T - c.Most * 1.6f - 32 || y > c.Box.T + 12) continue;
+                float t = (s + 0.5f) / steps, x = x0 + dx * t, y = y0 + dy * t; if (c.Wind >= 0 || y < c.Box.T - c.Most * Heaped - 32 || y > c.Box.T + 12) continue;
+                if (c.Bar) { if (x >= c.Box.L - Palm && x < c.Box.R + Palm) { Scoop(c, x, y, each * Radius / Palm * touch, push, force); Settle(2); } continue; }
                 for (int j = Math.Max(0, c.Column(x - Radius)); j <= Math.Min(c.H.Length - 1, c.Column(x + Radius)); j++)
                 {
                     if (c.Seen[j] < 0.5f || c.H[j] < 0.2f || y < c.Box.T - c.H[j] - 12) continue;
                     float cx = (c.First + j + 0.5f) * Cell, near = 1 - (cx - x) * (cx - x) / (Radius * Radius); if (near <= 0) continue;
-                    if (c.Bar) { Shovel(c, j, near * each * touch, y, push, force); continue; }
                     float cut = Math.Min(c.H[j], near * each * touch * (2.2f + 6 * force + Math.Min(c.H[j], 60) * (0.10f + 1.7f * force)));
-                    c.H[j] -= cut; int to = j + push * 4;
+                    c.H[j] -= cut; int to = j + push * (2 + _rng.Next(6)); // spread out, or the snow lines up in spikes
                     if (push != 0 && to >= 0 && to < c.H.Length && c.Open[to]) c.H[to] = Math.Min(c.H[to] + cut * 0.15f, c.Most + 6);
                     if (_crumbs.Count < MaxCrumbs && R() < cut * 0.22f)
                         _crumbs.Add(new Crumb { X = cx + (R() - 0.5f) * Cell, Y = c.Box.T - c.H[j], VX = Math.Clamp(dx / dt * 0.12f, -260, 260) * (0.5f + R()), VY = -40 - 90 * R() * (0.3f + force), Size = 1.8f + 4.2f * R(), Rot = R() * 6, Life = 2.5f + R(), Snow = 4.5f });
@@ -290,7 +391,7 @@ public sealed class SnowCaps
         const float Rim = 2; int n = 0;
         foreach (var c in _caps)
         {
-            var b = c.Box; if (b.R < view.Left || b.L > view.Right || b.T < view.Top || b.T - c.Most * 1.6f - 30 > view.Bottom) continue;
+            var b = c.Box; if (b.R < view.Left || b.L > view.Right || b.T < view.Top || b.T - c.Most * Heaped - 30 > view.Bottom) continue;
             float shake = c.Jolt * 9 * MathF.Sin(_clock * 55), hop = c.Jolt * 5 * MathF.Abs(MathF.Sin(_clock * 38));
             for (int j = 0; j + 1 < c.H.Length; j++)
             {
@@ -298,8 +399,9 @@ public sealed class SnowCaps
                 CapVertex V(int k, bool top)
                 {
                     float h = c.H[k], x = k == 0 ? b.L : k == c.H.Length - 1 ? b.R : Math.Clamp((c.First + k + 0.5f) * Cell, b.L, b.R), sag = Math.Min(h * 0.28f, c.Bar ? 3 : 6) * Bumps((c.First + k) * 3 + 11);
-                    float slope = c.H[Math.Min(k + 1, c.H.Length - 1)] - c.H[Math.Max(k - 1, 0)];
-                    return new CapVertex { X = x - view.X + shake, Y = b.T - view.Y - hop + (top ? -h - Rim : sag + Rim), Depth = top ? -Rim : h + sag + Rim, Height = h + sag, Slope = slope / (2 * Cell), Alpha = opacity * c.Seen[k] * Math.Min(1, h / 1.5f) };
+                    float wave = c.Thump * Math.Min(6, h * 0.35f) * MathF.Sin(_clock * 38) * MathF.Cos(Phase(c.First + k));
+                    int span = c.Bar ? 5 : 1; float slope = (c.H[Math.Min(k + span, c.H.Length - 1)] - c.H[Math.Max(k - span, 0)]) / span; // wide: soft light on big heaps
+                    return new CapVertex { X = x - view.X + shake, Y = b.T - view.Y - hop + (top ? -h - Rim - wave : sag + Rim), Depth = top ? -Rim : h + sag + Rim, Height = h + sag + (top ? wave : 0), Slope = slope / (2 * Cell), Alpha = opacity * c.Seen[k] * Math.Min(1, h / 1.5f) };
                 }
                 var a = V(j, true); var d = V(j, false); var e = V(j + 1, true); var f = V(j + 1, false);
                 to[n++] = a; to[n++] = e; to[n++] = d; to[n++] = d; to[n++] = e; to[n++] = f;

@@ -35,11 +35,12 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: BassBlizzard
           path: BassBlizzard
       - run: zip -r BassBlizzard.zip BassBlizzard
-      - run: gh release create "$GITHUB_REF_NAME" BassBlizzard.zip --generate-notes --repo "$GITHUB_REPOSITORY"
+      - run: gh release create "$GITHUB_REF_NAME" BassBlizzard.zip --notes-file RELEASE_NOTES.md --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ github.token }}

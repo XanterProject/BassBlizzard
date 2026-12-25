@@ -17,14 +17,14 @@ public sealed unsafe class Painter : IDisposable
     [StructLayout(LayoutKind.Sequential)]
     struct Constants
     {
-        public Vector2 Res, Origin; public float Storm, Whiteout, Snow, Level, Crack, Shatter, HasDesk, FogShift, FogTime, BlowTime, BlowDir, BlowY, BlowOffset, BlowSpan, Pad0, Pad1;
+        public Vector2 Res, Origin; public float Storm, Whiteout, Snow, Level, Crack, Shatter, HasDesk, FogShift, FogTime, BlowTime, BlowDir, BlowY, BlowOffset, BlowSpan, ToolX, ToolY, ToolTurn, ToolAlpha, Pad0, Pad1;
         public fixed float Seeds[FrostGeometry.Seeds * 4];
     }
 
     readonly List<IDisposable> _own = new();
     readonly ID3D11Device _dev; readonly ID3D11DeviceContext _ctx; readonly int _w, _h; readonly Vector2 _origin;
     readonly ID3D11VertexShader _fullVs, _fernVs, _shardVs, _flakeVs, _capVs;
-    readonly ID3D11PixelShader _fernPs, _cellsPs, _wavesPs, _icePs, _shardPs, _fogPs, _flakePs, _capPs, _windPs;
+    readonly ID3D11PixelShader _fernPs, _cellsPs, _wavesPs, _icePs, _shardPs, _fogPs, _flakePs, _capPs, _windPs, _toolPs;
     readonly ID3D11InputLayout _fernIl, _shardIl, _flakeIl, _capIl;
     readonly ID3D11Buffer _cb, _flakes, _capVb; readonly ID3D11BlendState _over, _max; readonly ID3D11SamplerState _lin; readonly ID3D11RasterizerState _noCull;
     readonly ID3D11Texture2D _desk; readonly ID3D11ShaderResourceView _deskSrv;
@@ -46,6 +46,7 @@ public sealed unsafe class Painter : IDisposable
         _fernIl = Own(dev.CreateInputLayout([I("SEG", 0, 0), I("SEG", 1, 16)], fern));
         _flakeIl = Own(dev.CreateInputLayout([I("FLAKE", 0, 0), I("FLAKE", 1, 16), I("FLAKE", 2, 32)], flake));
         _shardIl = Own(dev.CreateInputLayout([new("POSITION", 0, Format.R32G32_Float, 0, 0), new("CENTER", 0, Format.R32G32B32A32_Float, 8, 0)], shard));
+        _toolPs = Own(dev.CreatePixelShader(C("ToolPS", "ps_5_0")));
         _windPs = Own(dev.CreatePixelShader(C("WindPS", "ps_5_0")));
         byte[] cap = C("CapVS", "vs_5_0"); _capVs = Own(dev.CreateVertexShader(cap)); _capPs = Own(dev.CreatePixelShader(C("CapPS", "ps_5_0")));
         _capIl = Own(dev.CreateInputLayout([new("POSITION", 0, Format.R32G32_Float, 0, 0), new("CAP", 0, Format.R32G32B32A32_Float, 8, 0)], cap));
@@ -63,7 +64,7 @@ public sealed unsafe class Painter : IDisposable
     }
 
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<byte[]>> Code = new();
-    static readonly string[] Entries = ["FullVS", "FernVS", "ShardVS", "FlakeVS", "FernPS", "CellsPS", "IcePS", "WavesPS", "ShardPS", "FogPS", "FlakePS", "CapVS", "CapPS", "WindPS"];
+    static readonly string[] Entries = ["FullVS", "FernVS", "ShardVS", "FlakeVS", "FernPS", "CellsPS", "IcePS", "WavesPS", "ShardPS", "FogPS", "FlakePS", "CapVS", "CapPS", "WindPS", "ToolPS"];
     static string Profile(string entry) => entry.EndsWith("VS") ? "vs_5_0" : "ps_5_0";
 
     /// <summary>Compiled shaders ship inside the exe; a build made without them compiles on start.</summary>
@@ -117,7 +118,7 @@ public sealed unsafe class Painter : IDisposable
         var c = new Constants
         {
             Res = new(_w, _h), Origin = _origin, Storm = f.Fog, Whiteout = f.Whiteout, Snow = f.Snow, Level = level, Crack = f.Crack, Shatter = f.Shatter,
-            HasDesk = _hasDesk ? 1 : 0, FogShift = f.FogShift, FogTime = f.FogTime, BlowTime = f.BlowTime, BlowDir = f.BlowDir, BlowY = f.BlowY, BlowOffset = f.BlowOffset, BlowSpan = f.BlowSpan
+            HasDesk = _hasDesk ? 1 : 0, FogShift = f.FogShift, FogTime = f.FogTime, BlowTime = f.BlowTime, BlowDir = f.BlowDir, BlowY = f.BlowY, BlowOffset = f.BlowOffset, BlowSpan = f.BlowSpan, ToolX = f.ToolX, ToolY = f.ToolY, ToolTurn = f.ToolTurn, ToolAlpha = f.ToolAlpha
         };
         for (int i = 0; i < _seeds.Length; i++) { c.Seeds[i * 4] = _seeds[i].X; c.Seeds[i * 4 + 1] = _seeds[i].Y; c.Seeds[i * 4 + 2] = _seeds[i].Z; }
         var m = _ctx.Map(_cb, MapMode.WriteDiscard); *(Constants*)m.DataPointer = c; _ctx.Unmap(_cb);
@@ -168,6 +169,8 @@ public sealed unsafe class Painter : IDisposable
         }
         if (f.Snow > 0 && (f.Fog > 0.03f || f.Whiteout > 0.002f)) Fullscreen(_fogPs);
         if (f.BlowTime >= 0 && f.BlowY > 0) Fullscreen(_windPs);
+        if (f.ToolAlpha > 0 && f.ToolX > -140 && f.ToolX < _w + 140 && f.ToolY > -60 && f.ToolY < _h + 140)
+            Fullscreen(_toolPs);
     }
 
     void IceInputs() { _ctx.PSSetShaderResources(0, [_fernSrv!, _cellsSrv!, _deskSrv]); _ctx.PSSetShaderResource(4, _wavesSrv!); }

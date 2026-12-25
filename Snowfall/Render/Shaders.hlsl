@@ -5,7 +5,8 @@ cbuffer Frame : register(b0)
     float Storm, Whiteout, Snow, Level;
     float Crack, Shatter, HasDesk, FogShift;
     float FogTime, BlowTime, BlowDir, BlowY;
-    float BlowOffset, BlowSpan, Pad0, Pad1;
+    float BlowOffset, BlowSpan, ToolX, ToolY;
+    float ToolTurn, ToolAlpha, Pad0, Pad1;
     float4 Seeds[SEEDS];
 };
 Texture2D Fern : register(t0);
@@ -182,9 +183,10 @@ float4 CapPS(CapV i) : SV_Target
     float edge = d + (lump - 0.5) * 1.6 + (grit - 0.5) * 0.9;
     float a = smoothstep(-0.9, 0.7, edge) * smoothstep(-1.2, 0.8, left + (lump - 0.5) * 1.5) * i.k.w;
     float deep = saturate(d / 30), under = 1 - smoothstep(0, min(7, h * 0.45), left);         // blue shade low down and on the underside
-    float lit = saturate(0.62 + i.k.z * 0.55);                                                 // light comes from the upper left
+    float lit = saturate(0.62 + i.k.z * 0.55 * exp(-max(d, 0) / 13));                                                 // light comes from the upper left
     float3 col = lerp(float3(0.74, 0.84, 0.95), float3(1, 1, 1), saturate(lit + 0.35 * exp(-max(d, 0) / 5)));
-    col = lerp(col, float3(0.66, 0.78, 0.92), deep * 0.45 + under * 0.55); col += (fbm(float2(i.p.x / 170, i.p.y / 60), 2) - 0.5) * 0.16 * saturate(h / 60 - 0.4); // soft hills inside a tall drift col *= 0.965 + 0.05 * noise(i.p / 4) + 0.015 * grit;
+    col = lerp(col, float3(0.66, 0.78, 0.92), deep * 0.45 + under * 0.55); col += (fbm(float2(i.p.x / 170, i.p.y / 60), 2) - 0.5) * 0.16 * saturate(h / 60 - 0.4); // soft hills inside a tall drift
+    col *= 0.965 + 0.05 * noise(i.p / 4) + 0.015 * grit;
     col = lerp(col, float3(0.60, 0.72, 0.87), (1 - smoothstep(0.2, 1.6, edge)) * 0.55);        // thin contour, for white backgrounds
     return float4(saturate(col) * a, a);
 }
@@ -264,6 +266,25 @@ float4 WindPS(Full i) : SV_Target
         float d = seg(q, dir * r, dir * (r + 40)) - 2.2, al = sin(run * 3.1416) * breath; ink(c, d - 1.8, Line, al * 0.6); ink(c, d, 1, al);
     }
     c.rgb *= c.a; return c;
+}
+
+// ---------- the shovel at the mouse, seen from the side; +x is where it pushes ----------
+float4 ToolPS(Full i) : SV_Target
+{
+    static const float3 Line = float3(0.13, 0.20, 0.38);
+    float2 p = i.uv * Res - float2(ToolX, ToolY); if (abs(p.x) > 125 || p.y < -130 || p.y > 50) return 0;
+    float turn = ToolTurn < 0 ? -1 : 1; p.x *= turn / max(0.22, abs(ToolTurn)); float4 c = 0;
+    float2 a = float2(-10, -8), b = float2(-74, -92), along = normalize(b - a), side = float2(-along.y, along.x);
+    float stick = seg(p, a, b) - 4.2, grip = seg(p, b - side * 15, b + side * 15) - 5.5;
+    ink(c, stick - 2.6, Line, 1); ink(c, stick, lerp(float3(0.93, 0.70, 0.42), float3(0.74, 0.48, 0.26), saturate(dot(p - a, side) / 8 + 0.5)), 1);
+    ink(c, grip - 2.6, Line, 1); ink(c, grip, float3(0.95, 0.33, 0.30), 1); ink(c, seg(p, b - side * 11 + along * 2, b + side * 9 + along * 2) - 1.2, float3(1, 0.68, 0.64), 1);
+    float2 q = p - float2(56, 0); float ang = atan2(q.y, -q.x), lim = 0.60; float2 e = 64 * float2(-cos(lim), sin(lim) * sign(q.y));
+    float blade = (abs(ang) < lim ? abs(length(q) - 64) : length(q - e)) - 5.5;                 // a hollow plate
+    float collar = seg(p, float2(-10, -8), float2(-24, -26)) - 7;
+    ink(c, min(collar, blade) - 2.6, Line, 1); ink(c, collar, float3(0.80, 0.22, 0.24), 1); ink(c, blade, lerp(float3(0.98, 0.42, 0.36), float3(0.80, 0.20, 0.24), saturate((p.y + 34) / 68)), 1);
+    ink(c, max(blade, 25 - p.y), float3(0.80, 0.86, 0.94), 1);                                  // steel edge
+    ink(c, max(abs(length(q) - 62.5) - 1.1, (abs(ang + 0.12) - 0.36) * 64), float3(1, 0.72, 0.66), 1);
+    c.rgb *= c.a; return c * ToolAlpha;
 }
 
 // ---------- flakes ----------

@@ -32,7 +32,7 @@ sealed class App : ApplicationContext
     {
         var old = _screens; _screens = new(); foreach (var r in old) r.Dispose();
         _bounds = Screen.AllScreens.Select(s => s.Bounds).ToArray(); var area = _bounds.Aggregate(Rectangle.Union);
-        _world = new World(area, _s) { Idle = Native.IdleSeconds, Cursor = () => Native.GetCursorPos(out var p) ? new PointF(p.X, p.Y) : null, MouseDown = () => Native.GetAsyncKeyState(SystemInformation.MouseButtonsSwapped ? 2 : 1) < 0 }; _world.SetFilms(Views(), new bool[_bounds.Length]);
+        _world = new World(area, _s) { Idle = Native.IdleSeconds, Cursor = () => Native.GetCursorPos(out var p) ? new PointF(p.X, p.Y) : null, BassHertz = () => _audio?.BassHertz ?? 0, MouseDown = () => Native.GetAsyncKeyState(SystemInformation.MouseButtonsSwapped ? 2 : 1) < 0 }; _world.SetFilms(Views(), new bool[_bounds.Length]);
         _screens = _bounds.Select(b => new ScreenRenderer(b, _world) { Paused = _locked }).ToList(); _statFrames = new int[_screens.Count];
     }
     RectangleF[] Views() => _bounds.Select(b => (RectangleF)b).ToArray();
@@ -93,7 +93,7 @@ sealed class App : ApplicationContext
         void Act(string text, string keys, Action a) { var i = new ToolStripMenuItem(text) { ShortcutKeyDisplayString = keys }; i.Click += (_, _) => a(); m.Items.Add(i); }
         var all = new ToolStripMenuItem("Всё включено") { ShortcutKeyDisplayString = "Ctrl+Alt+S" }; all.Click += (_, _) => Toggle(); _refresh.Add(() => all.Checked = _s.Enabled); m.Items.Add(all); m.Items.Add(new ToolStripSeparator());
         Flag("Снегопад", () => _s.Snow, v => _s.Snow = v); Flag("Реакция на музыку", () => _s.Music, v => _s.Music = v); Flag("Заметание на пиках", () => _s.Whiteout, v => _s.Whiteout = v);
-        Flag("Снежные шапки на окнах", () => _s.Caps, v => _s.Caps = v); Flag("Сугроб на панели задач", () => _s.Drift, v => _s.Drift = v); Flag("Заморозка", () => _s.Freeze, v => _s.Freeze = v, () => _world.Thaw()); Flag("Не морозить при полноэкранном видео", () => _s.SkipFullscreen, v => _s.SkipFullscreen = v);
+        Flag("Снежные шапки на окнах", () => _s.Caps, v => _s.Caps = v); Flag("Сугроб на панели задач", () => _s.Drift, v => _s.Drift = v); Flag("Тряска снега от баса", () => _s.Shake, v => _s.Shake = v); Flag("Заморозка", () => _s.Freeze, v => _s.Freeze = v, () => _world.Thaw()); Flag("Не морозить при полноэкранном видео", () => _s.SkipFullscreen, v => _s.SkipFullscreen = v);
         m.Items.Add(new ToolStripSeparator());
         Choice("Сила снега", ["Слабо", "Средне", "Сильно"], () => _s.Strength, v => _s.Strength = v);
         Choice("Время заморозки", ["Быстро (30 с, 1 и 2 мин)", "Обычно (1, 2 и 4 мин)", "Долго (3, 6 и 12 мин)"], () => _s.FreezeSpeed, v => _s.FreezeSpeed = v);
