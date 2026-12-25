@@ -16,6 +16,7 @@ public sealed class World
     readonly Wind _wind = new();
     readonly SnowSim _snow;
     readonly SnowCaps _caps = new();
+    readonly Covers _covers = new(); readonly WallSnow _wall;
     readonly FreezeMachine _freeze = new();
     readonly RectangleF _area;
     double _last = -1;
@@ -24,7 +25,7 @@ public sealed class World
     RectangleF[] _screens = []; bool[] _film = []; float[] _open = [];
     Settings _s;
 
-    public World(RectangleF area, Settings s) { _area = area; _s = s; _snow = new SnowSim(area); }
+    public World(RectangleF area, Settings s) { _area = area; _s = s; _snow = new SnowSim(area); _wall = new WallSnow(_covers); }
 
     /// <summary>Seconds since the last user input; replaced by the app with the system value.</summary>
     public Func<double> Idle = () => 0;
@@ -75,12 +76,14 @@ public sealed class World
             _fog += (_storm - _fog) * (1 - MathF.Exp(-dt / 4));
             float drift = 0.14f * MathF.Tanh(_wind.At(_area.X + _area.Width / 2) / 500);
             _drift += (drift - _drift) * (1 - MathF.Exp(-dt / 3)); _shift += _drift * dt;
-            _caps.Tune(BassHertz(), dt); float kick = _meter.TakeKick(); if (kick > 0 && music && _s.Shake && snow && _freeze.Level <= 0) _caps.Bump(kick);
+            _caps.Tune(BassHertz(), dt); float kick = _meter.TakeKick(); if (kick > 0 && music && _s.Shake && snow && _freeze.Level <= 0) { _caps.Bump(kick); if (_wall.Any) _wall.Bump(kick); }
             var mouse = Cursor(); if (mouse is { } at) _caps.Hand(at.X, at.Y, MouseDown());
-            if (mouse is { } m && _cursor is { } was && _snowFade > 0 && !_caps.Holding) _caps.Brush(was.X, was.Y, m.X, m.Y, dt, _s.Shovel); _cursor = mouse;
+            if (mouse is { } m && _cursor is { } was && _snowFade > 0 && !_caps.Holding) _caps.Brush(was.X, was.Y, m.X, m.Y, dt, _s.Shovel);
+            if (_wall.Any && mouse is { } n && _cursor is { } old && _snowFade > 0 && !_caps.Holding) _wall.Brush(old.X, old.Y, n.X, n.Y, dt); _cursor = mouse;
             if (mouse is { } hand) _caps.Carry(hand.X, hand.Y, dt, snow && _s.Drift && _s.Shovel && _freeze.Level <= 0);
             _caps.Advance(dt, _storm, _s.StrengthFactor, _wind.At(_area.X + _area.Width / 2), snow && (_s.Caps || _s.Drift), _freeze.Level <= 0);
-            if (_snowFade > 0) _snow.Advance(dt, _storm, _s.StrengthFactor, _wind, _s.Caps || _s.Drift ? _caps : null);
+            if (_wall.Any) _wall.Advance(dt, _storm, _s.StrengthFactor, _wind.At(_area.X + _area.Width / 2), snow && _s.Wallpaper, _caps);
+            if (_snowFade > 0) _snow.Advance(dt, _storm, _s.StrengthFactor, _wind, _s.Caps || _s.Drift ? _caps : null, _wall.Any && _s.Wallpaper ? _wall : null);
             for (int i = 0; i < _open.Length; i++) _open[i] = Math.Clamp(_open[i] + (_film[i] ? -dt / 0.7f : dt / 2.8f), 0, 1);
             if (_s.Enabled) _freeze.Advance(dt, Idle(), _s.Freeze, _film.Length > 0 && !_film.Contains(false), _s.FreezeScale);
             else if (_freeze.Stage != Stage.None || _freeze.Level > 0) _freeze.Thaw();
@@ -89,6 +92,16 @@ public sealed class World
 
     /// <summary>Windows from front to back, for the snow on top of them.</summary>
     public void SetWindows(IReadOnlyList<WindowBox> front) { lock (_lock) _caps.SetWindows(front); }
+    /// <summary>The wallpapers whose shapes are known, one per monitor.</summary>
+    public void SetWallpapers(IReadOnlyList<WallScene> scenes) { lock (_lock) _wall.SetScenes(scenes); }
+    public void SetIcons(IReadOnlyList<Rectangle> icons) { lock (_lock) _wall.SetIcons(icons); }
+    /// <summary>True while there is snow on a wallpaper, so the windows over it must be known in every frame.</summary>
+    public bool NeedsCovers { get { lock (_lock) return _wall.Busy; } }
+    public void Cover(IReadOnlyList<WindowBox> windows, double now) { lock (_lock) _covers.Update(windows, now); }
+    public void ReadWall(WallView to, RectangleF view) { lock (_lock) _wall.Read(to, view, _snowFade); }
+    internal float WallAt(float x, float y) { lock (_lock) return _wall.HeightAt(x, y); }
+    internal float WallTotal { get { lock (_lock) return _wall.Total; } }
+    internal void GrowWall(float seconds) { lock (_lock) for (float t = 0; t < seconds; t += 0.1f) _wall.Advance(0.1f, 0, 1, 0, true); }
     public void CallWind() { lock (_lock) if (_freeze.Level <= 0) _caps.CallWind(_wind.At(0) >= 0 ? 1 : -1); }
     internal void GrowCaps(float seconds) { lock (_lock) for (float t = 0; t < seconds; t += 0.05f) _caps.Advance(0.05f, 0, 1, 0, true); }
     internal float CapAt(long id, float x) { lock (_lock) return _caps.HeightAt(id, x); }

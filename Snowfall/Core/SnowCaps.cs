@@ -130,14 +130,16 @@ public sealed class SnowCaps
 
     float _clock, _handX, _handWay; Cap? _held; bool _down;
 
-    bool Land(in Crumb p)
+    bool Land(in Crumb p) => Receive(p.X, p.Y, p.Snow);
+    /// <summary>True if a clump at this place has reached the snow on a taskbar; the drift there grows by it.</summary>
+    internal bool Receive(float x, float y, float snow)
     {
         foreach (var c in _caps)
         {
-            if (!c.Bar || c.Wind >= 0 || p.X < c.Box.L || p.X >= c.Box.R || p.Y > c.Box.B) continue;
-            int j = Math.Clamp(c.Column(p.X), 0, c.H.Length - 1); if (p.Y < c.Box.T - c.H[j]) continue;
+            if (!c.Bar || c.Wind >= 0 || x < c.Box.L || x >= c.Box.R || y > c.Box.B) continue;
+            int j = Math.Clamp(c.Column(x), 0, c.H.Length - 1); if (y < c.Box.T - c.H[j]) continue;
             float w = 0; for (int k = -4; k <= 4; k++) w += 5 - Math.Abs(k);
-            for (int k = -4; k <= 4; k++) { int at = Math.Clamp(j + k, 0, c.H.Length - 1); if (c.H[at] < c.Most * Heaped) c.H[at] += p.Snow * (5 - Math.Abs(k)) / w; }
+            for (int k = -4; k <= 4; k++) { int at = Math.Clamp(j + k, 0, c.H.Length - 1); if (c.H[at] < c.Most * Heaped) c.H[at] += snow * (5 - Math.Abs(k)) / w; }
             return true;
         }
         return false;

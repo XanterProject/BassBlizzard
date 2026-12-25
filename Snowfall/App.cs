@@ -10,7 +10,7 @@ sealed class App : ApplicationContext
     sealed class HotkeyWindow : NativeWindow { public Action<int>? Pressed; public HotkeyWindow() => CreateHandle(new CreateParams()); protected override void WndProc(ref Message m) { if (m.Msg == Native.WM_HOTKEY) Pressed?.Invoke((int)m.WParam); base.WndProc(ref m); } }
 
     readonly string _path = Path.Combine(AppContext.BaseDirectory, "settings.json");
-    readonly Settings _s; readonly NotifyIcon _tray; readonly HotkeyWindow _keys = new(); readonly InputGuard _guard = new(); readonly AudioListener _audio;
+    readonly Settings _s; readonly NotifyIcon _tray; readonly HotkeyWindow _keys = new(); readonly InputGuard _guard = new(); readonly AudioListener _audio; readonly WallpaperScout _wallpapers;
     readonly Timer _tick = new() { Interval = 30 }, _rebuild = new() { Interval = 1200 };
     readonly Icon _on = SnowIcon(Color.White), _off = SnowIcon(Color.FromArgb(120, 130, 140)); readonly List<Action> _refresh = new();
     volatile World _world = null!; List<ScreenRenderer> _screens = new(); Rectangle[] _bounds = []; long _uiTick, _lastSound = -100000, _lastSlow, _lastTick; uint _lastInput; Stage _stage; bool _locked, _odd; string _films = "";
@@ -20,12 +20,13 @@ sealed class App : ApplicationContext
     {
         _s = Settings.Load(_path); Build();
         _audio = new AudioListener((rms, bass, dt) => _world.PushAudio(rms, bass, dt));
+        _wallpapers = new WallpaperScout(() => _world, () => _s.Enabled && _s.Snow && _s.Wallpaper && !_locked);
         _guard.Healthy = () => { long now = Environment.TickCount64; if (now - Interlocked.Read(ref _uiTick) > 1800) return false; foreach (var r in _screens) if (now - r.LastFrame > 1800) return false; return true; };
         _tray = new NotifyIcon { Text = "Снегопад", ContextMenuStrip = Menu(), Visible = true }; _tray.DoubleClick += (_, _) => Toggle(); Refresh();
         Hotkeys();
         _tick.Tick += (_, _) => Tick(); _tick.Start();
         _rebuild.Tick += (_, _) => { _rebuild.Stop(); Log.Write("Displays changed or PC resumed"); Build(); };
-        SystemEvents.DisplaySettingsChanged += OnDisplays; SystemEvents.PowerModeChanged += OnPower; SystemEvents.SessionSwitch += OnSession;
+        SystemEvents.DisplaySettingsChanged += OnDisplays; SystemEvents.PowerModeChanged += OnPower; SystemEvents.SessionSwitch += OnSession; SystemEvents.UserPreferenceChanged += OnPreference;
     }
 
     void Build()
@@ -37,6 +38,7 @@ sealed class App : ApplicationContext
     }
     RectangleF[] Views() => _bounds.Select(b => (RectangleF)b).ToArray();
 
+    void OnPreference(object? o, UserPreferenceChangedEventArgs e) { if (e.Category == UserPreferenceCategory.Desktop) _wallpapers.Wake(); } // a new wallpaper, among others
     void OnDisplays(object? o, EventArgs e) { _rebuild.Stop(); _rebuild.Start(); }
     void OnPower(object? o, PowerModeChangedEventArgs e) { if (e.Mode == PowerModes.Resume) { _rebuild.Stop(); _rebuild.Start(); } }
     void OnSession(object? o, SessionSwitchEventArgs e)
@@ -103,7 +105,7 @@ sealed class App : ApplicationContext
         });
         Group("Эффекты", () =>
         {
-            Flag("Падающий снег", () => _s.Snow, v => _s.Snow = v); Flag("Снег на окнах", () => _s.Caps, v => _s.Caps = v, needs: () => _s.Snow); Flag("Сугроб на панели задач", () => _s.Drift, v => _s.Drift = v, needs: () => _s.Snow);
+            Flag("Падающий снег", () => _s.Snow, v => _s.Snow = v); Flag("Снег на окнах", () => _s.Caps, v => _s.Caps = v, needs: () => _s.Snow); Flag("Сугроб на панели задач", () => _s.Drift, v => _s.Drift = v, needs: () => _s.Snow); Flag("Снег на обоях", () => _s.Wallpaper, v => _s.Wallpaper = v, () => _wallpapers.Wake(), needs: () => _s.Snow);
             Flag("Экран замерзает без движения", () => _s.Freeze, v => _s.Freeze = v, () => _world.Thaw()); Flag("Не замерзать, пока видео на весь экран", () => _s.SkipFullscreen, v => _s.SkipFullscreen = v, needs: () => _s.Freeze);
         });
         Flag("Лопатка", () => _s.Shovel, v => _s.Shovel = v, needs: () => _s.Snow && _s.Drift);
@@ -133,7 +135,7 @@ sealed class App : ApplicationContext
 
     protected override void ExitThreadCore()
     {
-        _tick.Stop(); _rebuild.Stop(); _guard.Dispose(); _tray.Visible = false; SystemEvents.DisplaySettingsChanged -= OnDisplays; SystemEvents.PowerModeChanged -= OnPower; SystemEvents.SessionSwitch -= OnSession;
+        _tick.Stop(); _rebuild.Stop(); _guard.Dispose(); _tray.Visible = false; SystemEvents.DisplaySettingsChanged -= OnDisplays; SystemEvents.PowerModeChanged -= OnPower; SystemEvents.SessionSwitch -= OnSession; SystemEvents.UserPreferenceChanged -= OnPreference; _wallpapers.Dispose();
         for (int i = 0; i < 5; i++) Native.UnregisterHotKey(_keys.Handle, i);
         _audio.Dispose(); foreach (var r in _screens) r.Dispose(); base.ExitThreadCore();
     }

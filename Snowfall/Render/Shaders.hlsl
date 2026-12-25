@@ -6,13 +6,14 @@ cbuffer Frame : register(b0)
     float Crack, Shatter, HasDesk, FogShift;
     float FogTime, BlowTime, BlowDir, BlowY;
     float BlowOffset, BlowSpan, ToolX, ToolY;
-    float ToolTurn, ToolAlpha, ToolLoad, Pad1;
+    float ToolTurn, ToolAlpha, ToolLoad, WallHop;
     float4 Seeds[SEEDS];
 };
 Texture2D Fern : register(t0);
 Texture2D Cells : register(t1);
 Texture2D Desk : register(t2);
 Texture2D IceTex : register(t3);
+Texture2D<uint> Shapes : register(t5); // which shape of the wallpaper is in front, 0 = none
 Texture2D Waves : register(t4); // baked: ice thickness, its slope, film border noise
 SamplerState Lin : register(s0);
 
@@ -190,6 +191,35 @@ float4 CapPS(CapV i) : SV_Target
     col = lerp(col, float3(0.60, 0.72, 0.87), (1 - smoothstep(0.2, 1.6, edge)) * 0.55);        // thin contour, for white backgrounds
     return float4(saturate(col) * a, a);
 }
+
+// ---------- snow lying on the shapes of the wallpaper: a quad between every two neighbouring columns ----------
+struct WallIn { float4 a : COLA; float4 a2 : COLB; float4 b : COLC; float4 b2 : COLD; uint id : SV_VertexID; }; // x, line it stands on, edge of the shape, height; shape, ledge, slope, sag
+struct WallV { float4 pos : SV_Position; float2 p : TEXCOORD0; float4 k : TEXCOORD1; nointerpolation uint shape : TEXCOORD2; }; // k: surface y, underside y, height, slope
+WallV WallVS(WallIn i)
+{
+    bool right = i.id & 1, low = i.id >> 1; float4 c = right ? i.b : i.a, m = right ? i.b2 : i.a2; float h = c.w;
+    float hop = WallHop * min(7, h * 0.35) * (0.55 + 0.45 * sin(c.x * 0.033 + m.y)), surface = c.y - h - hop, under = c.z + min(m.w, h * 0.28) * (0.75 + 0.25 * sin(c.x * 0.23 + m.y));
+    WallV o; float2 p = float2(c.x, low ? under + 2 : surface - 2); o.pos = float4(p / Res * float2(2, -2) + float2(-1, 1), 0, 1); o.p = p; o.k = float4(surface, under, h, m.z); o.shape = (uint)m.x;
+    if (i.a2.y != i.b2.y || i.a.w + i.b.w < 0.3) o.pos = float4(-2, -2, 0, 1); return o;                     // another ledge, or bare
+}
+float4 WallPS(WallV i) : SV_Target
+{
+    int2 at = (int2)i.pos.xy; if (Shapes.Load(int3(at, 0)) > i.shape) discard;                                 // never over a shape in front
+    float front = 0; [unroll] for (int y = -1; y <= 1; y++) [unroll] for (int x = -1; x <= 1; x++) front += Shapes.Load(int3(clamp(at + int2(x, y), 0, (int2)Res - 1), 0)) > i.shape ? (2 - abs(x)) * (2 - abs(y)) / 16.0 : 0;
+    float2 w = i.p + Origin; float h = max(i.k.z, 0.5), lean = 1 / sqrt(1 + i.k.w * i.k.w), d = (i.p.y - i.k.x) * lean, left = (i.k.y - i.p.y) * lean;
+    float grit = hash((int2)w), lump = noise(w / 9), edge = d + (lump - 0.5) * 1.3 + (grit - 0.5) * 0.5;
+    float a = smoothstep(-0.9, 0.7, edge) * smoothstep(-0.9, 0.7, left + (lump - 0.5) * 1.2) * min(1, h / 1.5) * Snow * (1 - front * 1.1);
+    float deep = saturate(d / 30), under = 1 - smoothstep(0, min(8, h * 0.5), left), sky = exp(-max(d, 0) / 10);
+    float lit = saturate(0.70 + clamp(i.k.w, -1.2, 1.2) * 0.30 * sky);                                         // light comes from the upper left
+    float3 col = lerp(float3(0.74, 0.84, 0.95), 1, saturate(lit + 0.35 * sky)); col = lerp(col, float3(0.64, 0.76, 0.91), deep * 0.5 + under * 0.6);
+    col *= 0.97 + 0.04 * noise(w / 4) + 0.012 * grit; col = lerp(col, float3(0.60, 0.72, 0.87), (1 - smoothstep(0.2, 1.6, edge)) * 0.55); // thin contour, for white pictures
+    return float4(saturate(col) * a, a);
+}
+// Windows, menus and taskbars cut their exact rectangles out of it.
+struct VeilIn { float4 r : RECT; float a : ALPHA; uint id : SV_VertexID; };
+struct VeilV { float4 pos : SV_Position; nointerpolation float a : TEXCOORD0; };
+VeilV VeilVS(VeilIn i) { float2 p = float2(i.id & 1 ? i.r.z : i.r.x, i.id >> 1 ? i.r.w : i.r.y); VeilV o; o.pos = float4(p / Res * float2(2, -2) + float2(-1, 1), 0, 1); o.a = i.a; return o; }
+float4 VeilPS(VeilV i) : SV_Target { return i.a; }
 
 // ---------- cartoon wind: a cloud with cheeks and curly gusts ----------
 float ell(float2 p, float2 c, float2 r) { p = (p - c) / r; return (length(p) - 1) * min(r.x, r.y); }

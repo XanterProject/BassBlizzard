@@ -33,6 +33,9 @@ static partial class Native
     [DllImport("user32")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
     [DllImport("user32")] static extern bool GetLastInputInfo(ref LASTINPUT i);
     [DllImport("user32")] public static extern bool EnumWindows(EnumProc p, IntPtr l);
+    [DllImport("user32", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string cls, string? title);
+    [DllImport("user32")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
+    [DllImport("user32")] public static extern bool GetLayeredWindowAttributes(IntPtr h, out uint key, out byte alpha, out uint flags);
     [DllImport("user32")] public static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32")] public static extern bool IsIconic(IntPtr h);
     [DllImport("user32")] public static extern bool IsZoomed(IntPtr h);

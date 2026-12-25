@@ -27,10 +27,30 @@ if (args.Length > 0 && args[0] == "windows")
     Console.WriteLine($"{ms:0.00} ms per look"); return 0;
 }
 
+if (args.Length > 2 && args[0] == "cost") { WallTests.Cost(args[1], args[2]); return 0; } // two wallpapers with shape maps
+
+// What snow on the wallpaper would see right now, read-only: dotnet run --project Snowfall.Tests -- wallpapers
+if (args.Length > 0 && args[0] == "wallpapers")
+{
+    Application.SetHighDpiMode(HighDpiMode.PerMonitorV2); var th = new Thread(() =>
+    {
+        double Ms(int n, Action a) { a(); var t = System.Diagnostics.Stopwatch.StartNew(); for (int i = 0; i < n; i++) a(); return t.Elapsed.TotalMilliseconds / n; }
+        foreach (var s in Screen.AllScreens) Console.WriteLine($"screen {s.Bounds}");
+        foreach (var (file, place) in WallpaperScout.Pictures())
+        {
+            Console.WriteLine($"picture on {place}"); try { using var f = File.OpenRead(file); var t = System.Diagnostics.Stopwatch.StartNew(); var m = ShapeMap.Read(f, out var why); double read = t.Elapsed.TotalMilliseconds; if (m == null) { Console.WriteLine($"  no snow: {why}"); continue; } var s = new WallScene(m, place); Console.WriteLine($"  {m.Kinds.Length} shapes, {s.Count} columns, read {read:0} ms, built {t.Elapsed.TotalMilliseconds - read:0} ms"); } catch (IOException e) { Console.WriteLine("  " + e.GetType().Name); }
+        }
+        var icons = WallpaperScout.Icons(); Console.WriteLine($"{icons.Length} icons: {string.Join(" ", icons.Take(6))} .. {string.Join(" ", icons.TakeLast(2))}");
+        Console.WriteLine($"pictures {Ms(20, () => WallpaperScout.Pictures()):0.0} ms, icons {Ms(20, () => WallpaperScout.Icons()):0.0} ms, all windows {Ms(100, () => WindowScout.Over()):0.00} ms");
+        foreach (var b in WindowScout.Over()) Console.WriteLine($"  over it: {b.L},{b.T} {b.R - b.L}x{b.B - b.T}");
+    }); th.SetApartmentState(ApartmentState.STA); th.Start(); th.Join(); return 0;
+}
+
 int failed = 0, passed = 0; bool skip = args.Contains("live"); string? only = args.FirstOrDefault(a => a.StartsWith("only:"))?[5..]; // only:drift runs the tests with this word in the name
+int[]? part = args.FirstOrDefault(a => a.StartsWith("part:"))?[5..].Split('/').Select(int.Parse).ToArray(); int turn = 0; // part:2/4 runs every fourth test, so four copies can share the work
 void Test(string name, Action body)
 {
-    if (skip || only != null && !name.Contains(only)) return;
+    if (skip || only != null && !name.Contains(only) || part != null && turn++ % part[1] != part[0] - 1) return;
     try { body(); passed++; Console.WriteLine($"ok   {name}"); }
     catch (Exception e) { failed++; Console.WriteLine($"FAIL {name}: {e.Message}"); }
 }
@@ -343,6 +363,8 @@ Test("drift: Start menu in front hides that part", () => { var c = Snowed(300, B
 Test("drift: lies over maximised windows, but not over a fullscreen film", () =>
 { var c = Snowed(200, Box(0, 0, 1920, 1040, 5, false), Bar()); Check(c.HeightAt(9, 900) > 5, "no drift"); c = Snowed(200, Box(0, 0, 1920, 1080, 5, false), Bar()); Check(c.HeightAt(9, 900) == 0, "covers the film"); });
 
+WallTests.Run(Test);
+
 string dir = Path.Combine(Path.GetTempPath(), "snowfall-test-" + Environment.ProcessId); Directory.CreateDirectory(dir);
 Test("settings round trip", () =>
 { var p = Path.Combine(dir, "a.json"); new Settings { Music = false, Strength = 2, FreezeSpeed = 0 }.Save(p); var s = Settings.Load(p); Check(!s.Music && s.Strength == 2 && s.FreezeSpeed == 0 && s.Snow, "lost"); });
@@ -378,11 +400,23 @@ if (args.Contains("live"))
         ToolStripMenuItem Item(string t) => app.TrayMenu.Items.OfType<ToolStripMenuItem>().SelectMany(i => i.DropDownItems.OfType<ToolStripMenuItem>().Prepend(i)).Single(i => i.Text == t);
         void Flag(string t, Func<Settings, bool> get) => Test("tray: " + t, () =>
         { bool was = get(app.Current); Item(t).PerformClick(); Check(get(app.Current) != was && Item(t).Checked != was && get(Settings.Load(file)) != was, "no change"); Item(t).PerformClick(); Check(get(app.Current) == was, "not back"); });
-        Flag("Всё включено", s => s.Enabled); Flag("Падающий снег", s => s.Snow); Flag("Буря под музыку", s => s.Music); Flag("Белая мгла на громких местах", s => s.Whiteout); Flag("Снег на окнах", s => s.Caps); Flag("Сугроб на панели задач", s => s.Drift); Flag("Лопатка", s => s.Shovel); Flag("Снег подпрыгивает от баса", s => s.Shake); Flag("Экран замерзает без движения", s => s.Freeze); Flag("Не замерзать, пока видео на весь экран", s => s.SkipFullscreen);
+        Flag("Всё включено", s => s.Enabled); Flag("Падающий снег", s => s.Snow); Flag("Буря под музыку", s => s.Music); Flag("Белая мгла на громких местах", s => s.Whiteout); Flag("Снег на окнах", s => s.Caps); Flag("Сугроб на панели задач", s => s.Drift); Flag("Снег на обоях", s => s.Wallpaper); Flag("Лопатка", s => s.Shovel); Flag("Снег подпрыгивает от баса", s => s.Shake); Flag("Экран замерзает без движения", s => s.Freeze); Flag("Не замерзать, пока видео на весь экран", s => s.SkipFullscreen);
         void Choice(string t, Func<Settings, int> get) => Test("tray: " + t, () =>
         { foreach (int k in new[] { 0, 2, 1 }) { ((ToolStripMenuItem)Item(t).DropDownItems[k]).PerformClick(); Check(get(app.Current) == k && ((ToolStripMenuItem)Item(t).DropDownItems[k]).Checked, "choice " + k); } });
         Choice("Сколько снега", s => s.Strength); Choice("Когда замерзает экран", s => s.FreezeSpeed);
         Test("tray: freeze now, then switching freeze off melts at once", () => { Item("Заморозить сейчас").PerformClick(); Check(app.World.Stage == Stage.Ice, "no ice"); Item("Экран замерзает без движения").PerformClick(); Check(app.World.Stage == Stage.None, "ice left"); Item("Экран замерзает без движения").PerformClick(); });
+        Test("live: snow grows on wallpapers with a map, windows are followed, and it falls when the map goes away", () =>
+        {
+            string file = Path.Combine(Path.GetTempPath(), "snowfall-live-" + Environment.ProcessId + ".png"); var s = Screen.PrimaryScreen!.Bounds; File.WriteAllBytes(file, WallTests.Waves(s.Width, s.Height));
+            void Pump(double sec, Func<bool>? until = null) { var w = System.Diagnostics.Stopwatch.StartNew(); while (w.Elapsed.TotalSeconds < sec && until?.Invoke() != true) { Application.DoEvents(); Thread.Sleep(5); } }
+            try
+            {
+                Check(!app.World.NeedsCovers, "busy without a map"); WallpaperScout.Pretend = Screen.AllScreens.Where(q => q.Bounds.Size == s.Size).Select(q => (file, q.Bounds)).ToList(); Pump(6, () => app.World.NeedsCovers); Check(app.World.NeedsCovers, "map not found"); app.World.GrowWall(600); Pump(0.3); float all = app.World.WallTotal; Check(all > 1000, $"{all}");
+                var me = System.Diagnostics.Process.GetCurrentProcess(); double cpu = me.TotalProcessorTime.TotalSeconds; Pump(3); me.Refresh(); Console.WriteLine($"     cpu {(me.TotalProcessorTime.TotalSeconds - cpu) / 3 / Environment.ProcessorCount * 100:0.0}% of the PC with snow on the wallpaper");
+                WallpaperScout.Pretend = []; Pump(7, () => !app.World.NeedsCovers); Check(app.World.WallTotal == 0 && !app.World.NeedsCovers, "does not fall");
+            }
+            finally { WallpaperScout.Pretend = null; File.Delete(file); }
+        });
         Test("live: snow lies on a real window, survives, and falls when the window moves", () =>
         {
             using var other = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("powershell", "-NoProfile -WindowStyle Hidden -Command \"Add-Type -AssemblyName System.Windows.Forms; $f=New-Object Windows.Forms.Form; $f.Text='Snow test'; $f.StartPosition='Manual'; $f.Bounds='2100,300,800,300'; $f.TopMost=$true; $t=New-Object Windows.Forms.Timer; $t.Interval=15000; $t.add_Tick({ $f.Left+=60; $t.Interval=2500; if($f.Left -gt 2200){$f.Close()} }); $t.Start(); [void]$f.ShowDialog()\"") { CreateNoWindow = true })!;
@@ -394,7 +428,7 @@ if (args.Contains("live"))
             Console.WriteLine($"     cpu {(me.TotalProcessorTime.TotalSeconds - cpu) / 4 / Environment.ProcessorCount * 100:0.0}% of the PC");
             foreach (var bar in WindowScout.Look().Where(b => b.Drift > 0)) Console.WriteLine($"     taskbar {bar.L},{bar.T}: drift {app.World.CapAt(bar.Id, bar.L + 960):0} px of {bar.Drift:0}");
             Check(WindowScout.Look().Any(b => b.Drift > 0 && app.World.CapAt(b.Id, b.L + 960) > 15), "no drift on the taskbar");
-            Check(app.World.CapAt(id, 2500) > 8, $"height {app.World.CapAt(id, 2500)}");
+            var front = WindowScout.Look().TakeWhile(b => b.Id != id).Where(b => 2500 >= b.L && 2500 < b.R && 300 > b.T && 298 < b.B).ToList(); Check(app.World.CapAt(id, 2500) > 8, $"height {app.World.CapAt(id, 2500)}" + (front.Count > 0 ? ", another window lies over the test window: " + string.Join(" ", front.Select(b => $"{b.L},{b.T} {b.R - b.L}x{b.B - b.T}")) : ""));
             if (Environment.GetEnvironmentVariable("SNOW_PIC") is { } pic) { using var b = new Bitmap(860, 180); using (var g = Graphics.FromImage(b)) g.CopyFromScreen(2070, 240, 0, 0, b.Size); b.Save(pic); }
             float most = 99; for (int i = 0; i < 160 && most > 1; i++) { Pump(0.1); most = Math.Min(most, app.World.CapAt(id, 2500)); } Check(most <= 1, $"still {most}"); other.WaitForExit(6000);
         });

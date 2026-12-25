@@ -17,19 +17,20 @@ public sealed unsafe class Painter : IDisposable
     [StructLayout(LayoutKind.Sequential)]
     struct Constants
     {
-        public Vector2 Res, Origin; public float Storm, Whiteout, Snow, Level, Crack, Shatter, HasDesk, FogShift, FogTime, BlowTime, BlowDir, BlowY, BlowOffset, BlowSpan, ToolX, ToolY, ToolTurn, ToolAlpha, ToolLoad, Pad1;
+        public Vector2 Res, Origin; public float Storm, Whiteout, Snow, Level, Crack, Shatter, HasDesk, FogShift, FogTime, BlowTime, BlowDir, BlowY, BlowOffset, BlowSpan, ToolX, ToolY, ToolTurn, ToolAlpha, ToolLoad, WallHop;
         public fixed float Seeds[FrostGeometry.Seeds * 4];
     }
 
     readonly List<IDisposable> _own = new();
     readonly ID3D11Device _dev; readonly ID3D11DeviceContext _ctx; readonly int _w, _h; readonly Vector2 _origin;
-    readonly ID3D11VertexShader _fullVs, _fernVs, _shardVs, _flakeVs, _capVs;
-    readonly ID3D11PixelShader _fernPs, _cellsPs, _wavesPs, _icePs, _shardPs, _fogPs, _flakePs, _capPs, _windPs, _toolPs;
-    readonly ID3D11InputLayout _fernIl, _shardIl, _flakeIl, _capIl;
-    readonly ID3D11Buffer _cb, _flakes, _capVb; readonly ID3D11BlendState _over, _max; readonly ID3D11SamplerState _lin; readonly ID3D11RasterizerState _noCull;
+    readonly ID3D11VertexShader _fullVs, _fernVs, _shardVs, _flakeVs, _capVs, _wallVs, _veilVs;
+    readonly ID3D11PixelShader _fernPs, _cellsPs, _wavesPs, _icePs, _shardPs, _fogPs, _flakePs, _capPs, _windPs, _toolPs, _wallPs, _veilPs;
+    readonly ID3D11InputLayout _fernIl, _shardIl, _flakeIl, _capIl, _wallIl, _veilIl;
+    readonly ID3D11Buffer _cb, _flakes, _capVb, _veilVb; readonly ID3D11BlendState _over, _max, _erase; readonly ID3D11SamplerState _lin; readonly ID3D11RasterizerState _noCull;
     readonly ID3D11Texture2D _desk; readonly ID3D11ShaderResourceView _deskSrv;
     ID3D11ShaderResourceView? _fernSrv, _cellsSrv, _wavesSrv, _iceSrv; ID3D11RenderTargetView? _iceRtv; ID3D11Buffer? _shardVb; int _shardCount;
     Vector4[] _seeds = new Vector4[FrostGeometry.Seeds]; bool _hasDesk, _iceBuilt; readonly Task<FrostGeometry.Ice> _ice;
+    readonly WallView _wall = new(); ID3D11Buffer? _wallVb; int _wallRoom; WallScene? _wallScene; ID3D11Texture2D? _shapes; ID3D11ShaderResourceView? _shapesSrv;
     const int MaxCap = 24000; readonly CapVertex[] _caps = new CapVertex[MaxCap];
     readonly FlakeInstance[] _buf = new FlakeInstance[SnowSim.Max];
 
@@ -51,6 +52,12 @@ public sealed unsafe class Painter : IDisposable
         byte[] cap = C("CapVS", "vs_5_0"); _capVs = Own(dev.CreateVertexShader(cap)); _capPs = Own(dev.CreatePixelShader(C("CapPS", "ps_5_0")));
         _capIl = Own(dev.CreateInputLayout([new("POSITION", 0, Format.R32G32_Float, 0, 0), new("CAP", 0, Format.R32G32B32A32_Float, 8, 0)], cap));
         _capVb = Own(dev.CreateBuffer(new BufferDescription((uint)(sizeof(CapVertex) * MaxCap), BindFlags.VertexBuffer, ResourceUsage.Dynamic, CpuAccessFlags.Write)));
+        byte[] wall = C("WallVS", "vs_5_0"), veil = C("VeilVS", "vs_5_0"); _wallVs = Own(dev.CreateVertexShader(wall)); _wallPs = Own(dev.CreatePixelShader(C("WallPS", "ps_5_0"))); _veilVs = Own(dev.CreateVertexShader(veil)); _veilPs = Own(dev.CreatePixelShader(C("VeilPS", "ps_5_0")));
+        InputElementDescription N(string n, int slot, int off) => new(n, 0u, Format.R32G32B32A32_Float, (uint)off, (uint)slot, InputClassification.PerInstanceData, 1);
+        _wallIl = Own(dev.CreateInputLayout([N("COLA", 0, 0), N("COLB", 0, 16), N("COLC", 1, 0), N("COLD", 1, 16)], wall));
+        _veilIl = Own(dev.CreateInputLayout([N("RECT", 0, 0), new("ALPHA", 0, Format.R32_Float, 16, 0, InputClassification.PerInstanceData, 1)], veil));
+        _veilVb = Own(dev.CreateBuffer(new BufferDescription((uint)(sizeof(Veil) * _wall.Veils.Length), BindFlags.VertexBuffer, ResourceUsage.Dynamic, CpuAccessFlags.Write)));
+        _erase = Own(dev.CreateBlendState(new BlendDescription(Blend.Zero, Blend.InverseSourceAlpha, Blend.Zero, Blend.InverseSourceAlpha)));
         _cb = Own(dev.CreateBuffer(new BufferDescription((uint)sizeof(Constants), BindFlags.ConstantBuffer, ResourceUsage.Dynamic, CpuAccessFlags.Write)));
         _flakes = Own(dev.CreateBuffer(new BufferDescription((uint)(sizeof(FlakeInstance) * SnowSim.Max), BindFlags.VertexBuffer, ResourceUsage.Dynamic, CpuAccessFlags.Write)));
         _over = Own(dev.CreateBlendState(new BlendDescription(Blend.One, Blend.InverseSourceAlpha, Blend.One, Blend.InverseSourceAlpha)));
@@ -64,7 +71,7 @@ public sealed unsafe class Painter : IDisposable
     }
 
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<byte[]>> Code = new();
-    static readonly string[] Entries = ["FullVS", "FernVS", "ShardVS", "FlakeVS", "FernPS", "CellsPS", "IcePS", "WavesPS", "ShardPS", "FogPS", "FlakePS", "CapVS", "CapPS", "WindPS", "ToolPS"];
+    static readonly string[] Entries = ["FullVS", "FernVS", "ShardVS", "FlakeVS", "FernPS", "CellsPS", "IcePS", "WavesPS", "ShardPS", "FogPS", "FlakePS", "CapVS", "CapPS", "WindPS", "ToolPS", "WallVS", "WallPS", "VeilVS", "VeilPS"];
     static string Profile(string entry) => entry.EndsWith("VS") ? "vs_5_0" : "ps_5_0";
 
     /// <summary>Compiled shaders ship inside the exe; a build made without them compiles on start.</summary>
@@ -118,7 +125,7 @@ public sealed unsafe class Painter : IDisposable
         var c = new Constants
         {
             Res = new(_w, _h), Origin = _origin, Storm = f.Fog, Whiteout = f.Whiteout, Snow = f.Snow, Level = level, Crack = f.Crack, Shatter = f.Shatter,
-            HasDesk = _hasDesk ? 1 : 0, FogShift = f.FogShift, FogTime = f.FogTime, BlowTime = f.BlowTime, BlowDir = f.BlowDir, BlowY = f.BlowY, BlowOffset = f.BlowOffset, BlowSpan = f.BlowSpan, ToolX = f.ToolX, ToolY = f.ToolY, ToolTurn = f.ToolTurn, ToolAlpha = f.ToolAlpha, ToolLoad = f.ToolLoad
+            HasDesk = _hasDesk ? 1 : 0, FogShift = f.FogShift, FogTime = f.FogTime, BlowTime = f.BlowTime, BlowDir = f.BlowDir, BlowY = f.BlowY, BlowOffset = f.BlowOffset, BlowSpan = f.BlowSpan, ToolX = f.ToolX, ToolY = f.ToolY, ToolTurn = f.ToolTurn, ToolAlpha = f.ToolAlpha, ToolLoad = f.ToolLoad, WallHop = _hop
         };
         for (int i = 0; i < _seeds.Length; i++) { c.Seeds[i * 4] = _seeds[i].X; c.Seeds[i * 4 + 1] = _seeds[i].Y; c.Seeds[i * 4 + 2] = _seeds[i].Z; }
         var m = _ctx.Map(_cb, MapMode.WriteDiscard); *(Constants*)m.DataPointer = c; _ctx.Unmap(_cb);
@@ -133,11 +140,11 @@ public sealed unsafe class Painter : IDisposable
 
     void Fullscreen(ID3D11PixelShader ps) { _ctx.IASetInputLayout(null); _ctx.IASetPrimitiveTopology(PrimitiveTopology.TriangleList); _ctx.VSSetShader(_fullVs); _ctx.PSSetShader(ps); _ctx.Draw(3, 0); }
 
-    public Frame Paint(World world, RectangleF view, ID3D11RenderTargetView target) { var f = world.Read(_buf, view); Paint(f, _buf, target, _caps, world.ReadCaps(_caps, view)); return f; }
+    public Frame Paint(World world, RectangleF view, ID3D11RenderTargetView target) { var f = world.Read(_buf, view); world.ReadWall(_wall, view); Paint(f, _buf, target, _caps, world.ReadCaps(_caps, view), _wall); return f; }
 
     public void WaitForIce() => _ice.Wait();
 
-    public void Paint(Frame f, FlakeInstance[] flakes, ID3D11RenderTargetView target, CapVertex[]? caps = null, int capCount = 0)
+    public void Paint(Frame f, FlakeInstance[] flakes, ID3D11RenderTargetView target, CapVertex[]? caps = null, int capCount = 0, WallView? wall = null)
     {
         if (!_ice.IsCompletedSuccessfully) f.Level = 0; // still growing right after start
         if (f.Level > 0 && !_iceBuilt) BuildIce(f);
@@ -147,8 +154,9 @@ public sealed unsafe class Painter : IDisposable
             var whole = f; whole.Crack = 1; Upload(whole, f.Level); _ctx.ClearRenderTargetView(_iceRtv!, new Color4(0, 0, 0, 0)); Begin(_iceRtv!, _over); IceInputs(); Fullscreen(_icePs);
         }
         var rest = f; if (breaking) rest.Crack = 0;
-        Upload(rest, breaking ? 0.30f * f.Level * (1 - f.Shatter) : f.Level);
+        _hop = wall?.Hop ?? 0; Upload(rest, breaking ? 0.30f * f.Level * (1 - f.Shatter) : f.Level);
         _ctx.ClearRenderTargetView(target, new Color4(0, 0, 0, 0)); Begin(target, _over);
+        if (wall != null) DrawWall(wall);
         if (caps != null && capCount > 0) // under the ice: a frozen screen covers them too
         {
             var m = _ctx.Map(_capVb, MapMode.WriteDiscard); caps.AsSpan(0, capCount).CopyTo(new Span<CapVertex>((void*)m.DataPointer, MaxCap)); _ctx.Unmap(_capVb);
@@ -161,19 +169,42 @@ public sealed unsafe class Painter : IDisposable
             _ctx.PSSetShaderResource(3, _iceSrv!); _ctx.IASetInputLayout(_shardIl); _ctx.IASetVertexBuffer(0, _shardVb!, (uint)sizeof(ShardVertex));
             _ctx.VSSetShader(_shardVs); _ctx.PSSetShader(_shardPs); _ctx.Draw((uint)_shardCount, 0);
         }
-        if (f.FlakeCount > 0)
-        {
-            var m = _ctx.Map(_flakes, MapMode.WriteDiscard); flakes.AsSpan(0, f.FlakeCount).CopyTo(new Span<FlakeInstance>((void*)m.DataPointer, SnowSim.Max)); _ctx.Unmap(_flakes);
-            _ctx.IASetInputLayout(_flakeIl); _ctx.IASetPrimitiveTopology(PrimitiveTopology.TriangleStrip); _ctx.IASetVertexBuffer(0, _flakes, (uint)sizeof(FlakeInstance));
-            _ctx.VSSetShader(_flakeVs); _ctx.PSSetShader(_flakePs); _ctx.DrawInstanced(4, (uint)f.FlakeCount, 0, 0);
-        }
+        if (f.FlakeCount > 0) DrawFlakes(flakes, f.FlakeCount);
         if (f.Snow > 0 && (f.Fog > 0.03f || f.Whiteout > 0.002f)) Fullscreen(_fogPs);
         if (f.BlowTime >= 0 && f.BlowY > 0) Fullscreen(_windPs);
         if (f.ToolAlpha > 0 && f.ToolX > -140 && f.ToolX < _w + 140 && f.ToolY > -60 && f.ToolY < _h + 140)
             Fullscreen(_toolPs);
     }
 
+    void DrawFlakes(FlakeInstance[] flakes, int count)
+    {
+        var m = _ctx.Map(_flakes, MapMode.WriteDiscard); flakes.AsSpan(0, count).CopyTo(new Span<FlakeInstance>((void*)m.DataPointer, SnowSim.Max)); _ctx.Unmap(_flakes);
+        _ctx.IASetInputLayout(_flakeIl); _ctx.IASetPrimitiveTopology(PrimitiveTopology.TriangleStrip); _ctx.IASetVertexBuffer(0, _flakes, (uint)sizeof(FlakeInstance));
+        _ctx.VSSetShader(_flakeVs); _ctx.PSSetShader(_flakePs); _ctx.DrawInstanced(4, (uint)count, 0, 0);
+    }
+
+    float _hop;
+    /// <summary>Snow on the wallpaper comes first: windows are cut out of it, everything else is drawn over it.</summary>
+    void DrawWall(WallView v)
+    {
+        if (v.Scene != _wallScene) { _shapesSrv?.Dispose(); _shapes?.Dispose(); _shapesSrv = null; _shapes = null; _wallScene = v.Scene; if (v.Scene is { } s) { _shapes = _dev.CreateTexture2D(s.Map.Ids, Format.R8_UInt, (uint)s.Map.Width, (uint)s.Map.Height, 1, 1); _shapesSrv = _dev.CreateShaderResourceView(_shapes); } }
+        if (v.Scene == null && v.CrumbCount == 0) return;
+        for (int i = 0; i < v.VeilCount; i++) if (v.Veils[i] is { Alpha: 1 } a && a.L <= 0 && a.T <= 0 && a.R >= _w && a.B >= _h) { v.Version = -1; return; } // all of it is covered; ask for everything again once it is not
+        if (v.Scene != null && v.Count > 1)
+        {
+            if (_wallRoom < v.Count) { _wallVb?.Dispose(); _wallRoom = v.Count + 1000; _wallVb = _dev.CreateBuffer(new BufferDescription((uint)(sizeof(WallColumn) * _wallRoom), BindFlags.VertexBuffer, ResourceUsage.Dynamic, CpuAccessFlags.Write)); v.Fresh = true; }
+            if (v.Fresh) { var m = _ctx.Map(_wallVb!, MapMode.WriteDiscard); v.Columns.AsSpan(0, v.Count).CopyTo(new Span<WallColumn>((void*)m.DataPointer, _wallRoom)); _ctx.Unmap(_wallVb!); }
+            _ctx.IASetInputLayout(_wallIl); _ctx.IASetPrimitiveTopology(PrimitiveTopology.TriangleStrip); _ctx.IASetVertexBuffer(0, _wallVb!, (uint)sizeof(WallColumn)); _ctx.IASetVertexBuffer(1, _wallVb!, (uint)sizeof(WallColumn), (uint)sizeof(WallColumn));
+            _ctx.PSSetShaderResource(5, _shapesSrv!); _ctx.VSSetShader(_wallVs); _ctx.PSSetShader(_wallPs); _ctx.DrawInstanced(4, (uint)v.Count - 1, 0, 0);
+        }
+        if (v.CrumbCount > 0) DrawFlakes(v.Crumbs, v.CrumbCount);
+        if (v.VeilCount == 0) return;
+        var q = _ctx.Map(_veilVb, MapMode.WriteDiscard); v.Veils.AsSpan(0, v.VeilCount).CopyTo(new Span<Veil>((void*)q.DataPointer, v.Veils.Length)); _ctx.Unmap(_veilVb);
+        _ctx.OMSetBlendState(_erase); _ctx.IASetInputLayout(_veilIl); _ctx.IASetPrimitiveTopology(PrimitiveTopology.TriangleStrip); _ctx.IASetVertexBuffer(0, _veilVb, (uint)sizeof(Veil));
+        _ctx.VSSetShader(_veilVs); _ctx.PSSetShader(_veilPs); _ctx.DrawInstanced(4, (uint)v.VeilCount, 0, 0); _ctx.OMSetBlendState(_over);
+    }
+
     void IceInputs() { _ctx.PSSetShaderResources(0, [_fernSrv!, _cellsSrv!, _deskSrv]); _ctx.PSSetShaderResource(4, _wavesSrv!); }
 
-    public void Dispose() { for (int i = _own.Count - 1; i >= 0; i--) _own[i].Dispose(); _own.Clear(); }
+    public void Dispose() { _shapesSrv?.Dispose(); _shapes?.Dispose(); _wallVb?.Dispose(); for (int i = _own.Count - 1; i >= 0; i--) _own[i].Dispose(); _own.Clear(); }
 }

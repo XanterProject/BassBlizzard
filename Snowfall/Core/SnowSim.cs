@@ -43,7 +43,7 @@ public sealed class SnowSim
         };
     }
 
-    public void Advance(float dt, float storm, float strength, Wind wind, SnowCaps? caps = null)
+    public void Advance(float dt, float storm, float strength, Wind wind, SnowCaps? caps = null, WallSnow? wall = null)
     {
         dt = Math.Clamp(dt, 0, 0.1f);
         _time += dt;
@@ -72,6 +72,7 @@ public sealed class SnowSim
             float was = f.Y; f.X += f.VX * dt; f.Y += f.VY * dt; f.Rot += f.Spin * dt * (1 + 3 * storm);
             // A third of the flakes fly in the plane of the windows; the rest pass in front of them.
             if (caps != null && i % 3 == 0 && f.Size < 8 && caps.Catch(f.X, was, f.Y, f.Size)) { f.Y = y0; f.X = x0 + R() * w; f.Fade = 0; continue; }
+            if (wall != null && i % 6 == 0 && f.Size < 8 && wall.Catch(f.X, was, f.Y, f.Size)) { f.Y = y0; f.X = x0 + R() * w; f.Fade = 0; continue; }
             if (f.Y > y0 + h) { f.Y -= h; f.X = x0 + R() * w; }
             else if (f.Y < y0) f.Y += h;
             if (f.X > x0 + w) { f.X -= w; f.Y = y0 + R() * h; }

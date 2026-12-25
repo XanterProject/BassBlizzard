@@ -7,13 +7,16 @@ using Vortice.Direct3D11;
 using Format = Vortice.DXGI.Format;
 namespace Snowfall.Render;
 
-/// <summary>Debug: --shot out.png storm whiteout level crack shatter capSeconds swipe windSeconds secondMonitor pushSeconds bassSeconds bassHertz. Renders over a fake desktop.</summary>
+/// <summary>Debug: --shot out.png storm whiteout level crack shatter capSeconds swipe windSeconds secondMonitor pushSeconds bassSeconds bassHertz. Renders over a fake desktop.
+/// Snow on a wallpaper with a shape map: add wall:picture.png and, if wanted, grow:seconds window:l,t,r,b icon:x,y (its cell) wipe:x0,y0,x1,y1 (a fast sweep) after:seconds bar:1 (taskbar).</summary>
 static class Shot
 {
     public static unsafe void Run(string[] a)
     {
+        var extra = a.Skip(2).Where(s => s.Contains(':')).Select(s => (Name: s[..s.IndexOf(':')], Value: s[(s.IndexOf(':') + 1)..])).ToList(); a = a.Take(2).Concat(a.Skip(2).Where(s => !s.Contains(':'))).ToArray();
+        string? wallFile = extra.Find(e => e.Name == "wall").Value; float[] Numbers(string v) => v.Split(',').Select(n => float.Parse(n, CultureInfo.InvariantCulture)).ToArray(); float One(string name, float other) => extra.Find(e => e.Name == name).Value is { } v ? Numbers(v)[0] : other;
         const int w = 1920, h = 1080; float toolX = 0; float V(int i) => a.Length > i ? float.Parse(a[i], CultureInfo.InvariantCulture) : 0;
-        using var bg = Backdrop(w, h); var data = bg.LockBits(new(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb); var desk = new byte[w * h * 4]; Marshal.Copy(data.Scan0, desk, 0, desk.Length); bg.UnlockBits(data);
+        using var bg = wallFile == null ? Backdrop(w, h) : Wallpaper(wallFile, w, h, extra.Where(e => e.Name == "window").Select(e => Numbers(e.Value)), extra.Where(e => e.Name == "icon").Select(e => Numbers(e.Value)), One("bar", 0) > 0); var data = bg.LockBits(new(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb); var desk = new byte[w * h * 4]; Marshal.Copy(data.Scan0, desk, 0, desk.Length); bg.UnlockBits(data);
         using var dev = Gpu.Create(out var ctx); using var p = new Painter(dev, ctx, w, h, new(0, 0));
         var area = new RectangleF(0, 0, 3840, h); var sim = new SnowSim(area); var wind = new Wind(5); float shift = 0;
         for (int i = 0; i < 900; i++) { wind.Advance(1 / 60f, V(2), i == 780); sim.Advance(1 / 60f, V(2), 1, wind); shift += wind.At(1920) / 60; }
@@ -26,12 +29,23 @@ static class Shot
         for (float t = 0; t < V(12); t += 0.02f) { caps.Tune(V(13), 0.02f); if (t % 0.5f < 0.02f) caps.Bump(0.8f); caps.Advance(0.02f, V(2), 1, 60, true); } // bass
         if (V(12) > 0) { caps.Bump(1); for (int i = 0; i < 4; i++) caps.Advance(0.01f, V(2), 1, 60, true); }
         if (V(9) > 0) { caps.CallWind(1); for (float t = 0; t < V(9); t += 0.01f) caps.Advance(0.01f, V(2), 1, 60, true); } else if (V(12) == 0) for (int i = 0; i < 6; i++) caps.Advance(1 / 60f, V(2), 1, 60, true);
+        WallView? wall = null;
+        if (wallFile != null)
+        {
+            using var file = File.OpenRead(wallFile); var map = ShapeMap.Read(file, out var why); if (map == null) { Platform.Log.Write($"No snow on {Path.GetFileName(wallFile)}: {why}"); Environment.ExitCode = 1; return; }
+            var covers = new Covers(); var snow = new WallSnow(covers, 3); var place = new Rectangle(0, 0, w, h); wall = new WallView();
+            boxes = extra.Where(e => e.Name == "window").Select((e, i) => { var n = Numbers(e.Value); return new WindowBox(20 + i, (int)n[0], (int)n[1], (int)n[2], (int)n[3], true); }).Append(new WindowBox(9, 0, h - 40, w, h, true, h * 0.2f)).Take(One("bar", 0) > 0 ? 99 : extra.Count(e => e.Name == "window")).ToArray();
+            covers.Update(boxes, 1); snow.SetIcons(extra.Where(e => e.Name == "icon").Select(e => { var n = Numbers(e.Value); return new Rectangle((int)n[0], (int)n[1], 76, 101); }).ToArray()); snow.SetScenes([new WallScene(map, place)]);
+            caps = new SnowCaps(3); for (float t = 0; t < One("grow", 1500); t += 0.1f) { snow.Advance(0.1f, V(2), 1, 60, true); if (t < V(7)) { caps.SetWindows(boxes); caps.Advance(0.1f, V(2), 1, 60, true); } }
+            foreach (var e in extra.Where(e => e.Name == "wipe")) { var n = Numbers(e.Value); for (int i = 0; i < 8; i++) { snow.Brush(n[0] + (n[2] - n[0]) * i / 8, n[1] + (n[3] - n[1]) * i / 8, n[0] + (n[2] - n[0]) * (i + 1) / 8, n[1] + (n[3] - n[1]) * (i + 1) / 8, 1 / 60f); snow.Advance(1 / 60f, V(2), 1, 60, true); } }
+            for (float t = 0; t < One("after", 0); t += 1 / 60f) snow.Advance(1 / 60f, V(2), 1, 60, true); snow.Read(wall, place, 1);
+        }
         var verts = new CapVertex[24000]; int nv = caps.Write(verts, new(0, 0, w, h), 1);
         (f.BlowTime, f.BlowDir, f.BlowY, f.BlowOffset, f.BlowSpan) = caps.Blowing(new(0, 0, w, h));
         if (toolX > 0) (f.ToolX, f.ToolY, f.ToolTurn, f.ToolAlpha, f.ToolLoad) = (caps.ToolX, caps.ToolY, caps.ToolTurn, caps.ToolAlpha, caps.Load / SnowCaps.Full);
         f.FlakeCount = caps.WriteCrumbs(buf, sim.Write(buf, new(0, 0, w, h), 1), new(0, 0, w, h), 1); p.SetDesktop(desk);
         using var tex = dev.CreateTexture2D(new Texture2DDescription(Format.B8G8R8A8_UNorm, w, h, 1, 1, BindFlags.RenderTarget)); using var rtv = dev.CreateRenderTargetView(tex);
-        p.WaitForIce(); p.Paint(f, buf, rtv, verts, nv);
+        p.WaitForIce(); p.Paint(f, buf, rtv, verts, nv, wall);
         using var st = dev.CreateTexture2D(new Texture2DDescription(Format.B8G8R8A8_UNorm, w, h, 1, 1, BindFlags.None, ResourceUsage.Staging, CpuAccessFlags.Read)); ctx.CopyResource(st, tex);
         var m = ctx.Map(st, 0, MapMode.Read); var bits = bg.LockBits(new(0, 0, w, h), ImageLockMode.ReadWrite, PixelFormat.Format32bppRgb);
         for (int y = 0; y < h; y++)
@@ -40,6 +54,20 @@ static class Shot
             for (int x = 0; x < w * 4; x += 4) for (int c = 0; c < 3; c++) d[x + c] = (byte)Math.Min(255, s[x + c] + d[x + c] * (255 - s[x + 3]) / 255);
         }
         bg.UnlockBits(bits); ctx.Unmap(st, 0); bg.Save(a[1], ImageFormat.Png);
+    }
+
+    static Bitmap Wallpaper(string file, int w, int h, IEnumerable<float[]> windows, IEnumerable<float[]> icons, bool bar)
+    {
+        var b = new Bitmap(w, h, PixelFormat.Format32bppRgb); using var g = Graphics.FromImage(b); using (var p = new Bitmap(file)) g.DrawImage(p, 0, 0, w, h); g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+        using var sans = new Font("Segoe UI", 9); using var middle = new StringFormat { Alignment = StringAlignment.Center };
+        foreach (var i in icons)
+        {
+            using var paper = new SolidBrush(Color.FromArgb(255, 214, 120)); g.FillRectangle(Brushes.Goldenrod, i[0] + 16, i[1] + 8, 20, 10); g.FillRectangle(paper, i[0] + 14, i[1] + 14, 48, 34);
+            g.DrawString("Новая папка", sans, Brushes.Black, new RectangleF(i[0] - 4, i[1] + 55, 86, 40), middle); g.DrawString("Новая папка", sans, Brushes.White, new RectangleF(i[0] - 5, i[1] + 54, 86, 40), middle);
+        }
+        foreach (var n in windows) { g.FillRectangle(Brushes.WhiteSmoke, n[0], n[1], n[2] - n[0], n[3] - n[1]); using var blue = new SolidBrush(Color.FromArgb(0, 110, 190)); g.FillRectangle(blue, n[0], n[1], n[2] - n[0], 32); g.DrawString("Окно", sans, Brushes.White, n[0] + 10, n[1] + 8); }
+        if (bar) { using var dark = new SolidBrush(Color.FromArgb(24, 24, 28)); g.FillRectangle(dark, 0, h - 40, w, 40); }
+        return b;
     }
 
     static Bitmap Backdrop(int w, int h)

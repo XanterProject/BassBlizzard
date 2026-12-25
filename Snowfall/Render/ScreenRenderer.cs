@@ -70,6 +70,7 @@ sealed class ScreenRenderer : IDisposable
             }
             blank = false;
             if (_grab.Take() is { } shot) { painter.SetDesktop(shot); _grab.Recycle(shot); desk = true; }
+            if (_world.NeedsCovers) WindowScout.Follow(_world, Now); // right before drawing: the cut must fit moving windows
             long t0 = Stopwatch.GetTimestamp(); painter.Paint(_world, _view, rtv); long t1 = Stopwatch.GetTimestamp();
             var hr = chain.Present(1, PresentFlags.None); hr.CheckError(); PaintMs = Math.Max(PaintMs * 0.98, (t1 - t0) * 1000.0 / Stopwatch.Frequency); PresentMs = Math.Max(PresentMs * 0.98, (Stopwatch.GetTimestamp() - t1) * 1000.0 / Stopwatch.Frequency);
             Interlocked.Increment(ref _frames);
