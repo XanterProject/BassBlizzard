@@ -13,6 +13,17 @@ static class WindowScout
     public static void Follow(World world, double now) { lock (Gate) { if (now - _asked < 0.005) return; _asked = now; world.Cover(List(), now); } }
     internal static List<WindowBox> Over() { lock (Gate) return List(); }
 
+    /// <summary>
+    /// A see-through helper stretched over a whole monitor, such as the NVIDIA overlay: nothing of it is visible, so it covers no snow.
+    /// It is not click-through, so only its styles and size give it away. It may be a pixel short of the monitor.
+    /// </summary>
+    internal static bool Ghost(long ex, Rectangle r, Rectangle screen)
+    {
+        const long Helper = Native.WS_EX_LAYERED | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE;
+        return (ex & Helper) == Helper && r.Left <= screen.Left + 2 && r.Top <= screen.Top + 2 && r.Right >= screen.Right - 2 && r.Bottom >= screen.Bottom - 2;
+    }
+    static bool Ghost(IntPtr h, in Native.RECT r) { var box = Rectangle.FromLTRB(r.L, r.T, r.R, r.B); return Ghost(Native.GetWindowLongPtrW(h, -20), box, Screen.FromRectangle(box).Bounds); }
+
     static bool Covers(IntPtr h)
     {
         long ex = Native.GetWindowLongPtrW(h, -20); if ((ex & Native.WS_EX_TRANSPARENT) != 0) return false; // click-through overlays, ours too
@@ -26,7 +37,7 @@ static class WindowScout
         {
             if (!Native.IsWindowVisible(h) || Native.IsIconic(h) || !Covers(h) || Native.DwmGetWindowAttribute(h, 14, out int cloaked, 4) == 0 && cloaked != 0) return true;
             if (Native.DwmGetWindowAttribute(h, 9, out Native.RECT r, 16) != 0 && !Native.GetWindowRect(h, out r) || r.R - r.L < 2 || r.B - r.T < 2) return true;
-            res.Add(new WindowBox(h, r.L, r.T, r.R, r.B, false)); return res.Count < 250;
+            if (!Ghost(h, r)) res.Add(new WindowBox(h, r.L, r.T, r.R, r.B, false)); return res.Count < 250;
         }, 0);
         return res;
     }
@@ -42,7 +53,7 @@ static class WindowScout
             // The plain rectangle includes invisible resize borders; DWM knows the real one.
             if (Native.DwmGetWindowAttribute(h, 9, out Native.RECT r, 16) != 0 && !Native.GetWindowRect(h, out r)) return true;
             if (r.R - r.L < 2 || r.B - r.T < 2) return true;
-            string cls = new(Name, 0, Native.GetClassNameW(h, Name, Name.Length)); if (cls is "Progman" or "WorkerW") return true;
+            string cls = new(Name, 0, Native.GetClassNameW(h, Name, Name.Length)); if (cls is "Progman" or "WorkerW" || Ghost(h, r)) return true;
             Native.GetWindowThreadProcessId(h, out uint pid);
             bool holds = pid != me && (ex & (Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE)) == 0 && r.R - r.L >= 160 && r.B - r.T >= 60
                 && !Native.IsZoomed(h) && cls is not ("Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "Windows.UI.Core.CoreWindow" or "#32768");

@@ -358,6 +358,12 @@ Test("drift: a full one calls the cartoon wind, which clears everything once", (
     Near(t, 300, 2400, "seconds until the wind"); Near(Mean(c), 160, 217, "height at that moment"); Go(c, 1.5f); Check(Mean(c) > 140, "blew before inhaling"); Go(c, 5.5f); Check(Mean(c) < 3, $"left {Mean(c)}"); Check(c.Blowing(v).Time < 0, "cloud stays");
 });
 Test("drift: no wind while the screen is frozen", () => { var c = new SnowCaps(1); c.SetWindows([Bar()]); for (int i = 0; i < 40000; i++) { c.Advance(0.05f, 0, 1, 0, true, false); Check(c.Blowing(new RectangleF(0, 0, 1920, 1080)).Time < 0, "blows"); } });
+Test("windows: a see-through overlay over the whole monitor covers nothing", () =>
+{
+    var screen = new Rectangle(0, 0, 2560, 1440); const long Nvidia = 0x8080080; // layered, tool window, never active
+    Check(WindowScout.Ghost(Nvidia, screen, screen), "exact size"); Check(WindowScout.Ghost(Nvidia, new Rectangle(0, 0, 2559, 1440), screen), "a pixel short");
+    Check(!WindowScout.Ghost(Nvidia, new Rectangle(0, 700, 600, 700), screen), "a flyout is real"); Check(!WindowScout.Ghost(0x100, screen, screen), "a fullscreen game is real"); Check(!WindowScout.Ghost(0x80000, screen, screen), "a layered fullscreen window is real");
+});
 Test("drift: Start menu in front hides that part", () => { var c = Snowed(300, Box(0, 400, 600, 1040, 5, false) with { Popup = true }, Bar()); Check(c.HeightAt(9, 300) == 0 && c.HeightAt(9, 1000) > 5, "covers the menu"); });
 
 Test("drift: lies over maximised windows, but not over a fullscreen film", () =>
