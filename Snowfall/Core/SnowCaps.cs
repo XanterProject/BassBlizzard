@@ -273,6 +273,32 @@ public sealed class SnowCaps
                 return (c.Wind, c.Dir, c.Box.T - view.Y, c.Dir > 0 ? view.Left - c.From : c.From - view.Right, c.Span);
         return (-1, 1, 0, 0, 1920);
     }
+    /// <summary>The same wind for the falling flakes: the mouth of the cloud in desktop pixels.</summary>
+    public Breath Breathing()
+    {
+        foreach (var c in _caps)
+        {
+            if (c.Wind < 0) continue; float x = c.From + c.Dir * (c.Wind < Blow ? 182 : 270); if (x < c.Box.L || x >= c.Box.R) continue;
+            return new Breath(c.Wind, x, c.Box.T - 276, c.Dir, c.Span);
+        }
+        return Breath.None;
+    }
+
+    /// <summary>The parts of taskbars that can be seen.</summary>
+    public List<Shelf> Shelves()
+    {
+        var res = new List<Shelf>();
+        foreach (var c in _caps)
+        {
+            if (!c.Bar) continue; int from = -1;
+            for (int j = 0; j <= c.Open.Length; j++)
+            {
+                bool open = j < c.Open.Length && c.Open[j]; if (open && from < 0) from = j; if (open || from < 0) continue;
+                res.Add(new Shelf(Math.Max(c.Box.L, (c.First + from) * Cell), Math.Min(c.Box.R, (c.First + j) * Cell), c.Box.T, c.Box.B)); from = -1;
+            }
+        }
+        return res;
+    }
     public void CallWind(float dir) { if (_caps.Exists(c => c.Wind >= 0)) return; if (_caps.Find(c => c.Bar && Clear(c)) is { } bar) Summon(bar, dir); }
 
     /// <summary>Top of the taskbar whose snow the mouse can dig here, or null. Inside is true once the shovel is out, so it does not flicker at the border.</summary>

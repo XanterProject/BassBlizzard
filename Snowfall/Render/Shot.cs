@@ -8,7 +8,7 @@ using Format = Vortice.DXGI.Format;
 namespace Snowfall.Render;
 
 /// <summary>Debug: --shot out.png storm whiteout level crack shatter capSeconds swipe windSeconds secondMonitor pushSeconds bassSeconds bassHertz. Renders over a fake desktop.
-/// Snow on a wallpaper with a shape map: add wall:picture.png and, if wanted, grow:seconds window:l,t,r,b icon:x,y (its cell) wipe:x0,y0,x1,y1 (a fast sweep) after:seconds bar:1 (taskbar). plain:1 draws the ice without a picture of the desktop, as over a film.</summary>
+/// Snow on a wallpaper with a shape map: add wall:picture.png and, if wanted, grow:seconds window:l,t,r,b icon:x,y (its cell) wipe:x0,y0,x1,y1 (a fast sweep) after:seconds bar:1 (taskbar). clear:0.5 makes the falling flakes fainter. plain:1 draws the ice without a picture of the desktop, as over a film.</summary>
 static class Shot
 {
     public static unsafe void Run(string[] a)
@@ -28,7 +28,7 @@ static class Shot
         for (float t = 0, x = 200; t < V(11); t += 1 / 75f, x = x > 1100 ? 200 : x + 12) { caps.Brush(x, 1012, x + 12, 1012, 1 / 75f); caps.Carry(x + 12, 1012, 1 / 75f, true); toolX = x + 12; caps.Advance(1 / 75f, V(2), 1, 60, true); } // pushes snow to the right, again and again
         for (float t = 0; t < V(12); t += 0.02f) { caps.Tune(V(13), 0.02f); if (t % 0.5f < 0.02f) caps.Bump(0.8f); caps.Advance(0.02f, V(2), 1, 60, true); } // bass
         if (V(12) > 0) { caps.Bump(1); for (int i = 0; i < 4; i++) caps.Advance(0.01f, V(2), 1, 60, true); }
-        if (V(9) > 0) { caps.CallWind(1); for (float t = 0; t < V(9); t += 0.01f) caps.Advance(0.01f, V(2), 1, 60, true); } else if (V(12) == 0) for (int i = 0; i < 6; i++) caps.Advance(1 / 60f, V(2), 1, 60, true);
+        if (V(9) > 0) { caps.CallWind(1); for (float t = 0; t < V(9); t += 0.01f) { caps.Advance(0.01f, V(2), 1, 60, true); sim.Advance(0.01f, V(2), One("flakes", 1), wind, null, null, caps.Breathing()); } } else if (V(12) == 0) for (int i = 0; i < 6; i++) caps.Advance(1 / 60f, V(2), 1, 60, true);
         WallView? wall = null;
         if (wallFile != null)
         {
@@ -43,7 +43,7 @@ static class Shot
         var verts = new CapVertex[24000]; int nv = caps.Write(verts, new(0, 0, w, h), 1);
         (f.BlowTime, f.BlowDir, f.BlowY, f.BlowOffset, f.BlowSpan) = caps.Blowing(new(0, 0, w, h));
         if (toolX > 0) (f.ToolX, f.ToolY, f.ToolTurn, f.ToolAlpha, f.ToolLoad) = (caps.ToolX, caps.ToolY, caps.ToolTurn, caps.ToolAlpha, caps.Load / SnowCaps.Full);
-        f.FlakeCount = caps.WriteCrumbs(buf, sim.Write(buf, new(0, 0, w, h), 1), new(0, 0, w, h), 1); p.SetDesktop(One("plain", 0) > 0 ? null : desk);
+        f.FlakeCount = caps.WriteCrumbs(buf, sim.Write(buf, new(0, 0, w, h), 1, false, caps.Shelves(), 0, One("clear", 1)), new(0, 0, w, h), 1); f.MouthCount = sim.Write(buf, new(0, 0, w, h), 1, true, caps.Shelves(), f.FlakeCount, One("clear", 1)) - f.FlakeCount; p.SetDesktop(One("plain", 0) > 0 ? null : desk);
         using var tex = dev.CreateTexture2D(new Texture2DDescription(Format.B8G8R8A8_UNorm, w, h, 1, 1, BindFlags.RenderTarget)); using var rtv = dev.CreateRenderTargetView(tex);
         p.WaitForIce(); p.Paint(f, buf, rtv, verts, nv, wall);
         using var st = dev.CreateTexture2D(new Texture2DDescription(Format.B8G8R8A8_UNorm, w, h, 1, 1, BindFlags.None, ResourceUsage.Staging, CpuAccessFlags.Read)); ctx.CopyResource(st, tex);

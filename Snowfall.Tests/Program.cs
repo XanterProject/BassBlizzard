@@ -488,6 +488,45 @@ if (args.Contains("live"))
     ui.SetApartmentState(ApartmentState.STA); ui.Start(); ui.Join();
 }
 
+Test("flakes: Sven breathes them in and blows them out again", () =>
+{
+    foreach (int dir in new[] { 1, -1 })
+    {
+        var s = new SnowSim(new RectangleF(0, 0, 3840, 1080)); var w = new Wind(4); for (int i = 0; i < 600; i++) { w.Advance(0.02f, 0, false); s.Advance(0.02f, 0, 1, w); }
+        int before = s.Visible, eaten = 0, back = 0; float x = dir > 0 ? 182 : 3840 - 182, far = 0;
+        for (float t = 0; t < 7; t += 1 / 75f)
+        {
+            w.Advance(1 / 75f, 0, false); s.Advance(1 / 75f, 0, 1, w, null, null, t < SnowCaps.Gone ? new Breath(t, x, 764, dir, 3840) : Breath.None);
+            if (t < SnowCaps.Blow) eaten = s.Flakes.Count(f => f.Eaten); else if (t > SnowCaps.Blow + 0.1f) Check(!s.Flakes.Any(f => f.Eaten), "kept in"); if (t is > 3 and < 4) far = Math.Max(far, s.Flakes.Where(f => f.Alpha > 0 && Math.Abs(f.Y - 764) < 200).Average(f => f.VX) * dir);
+            if (t is > 3.5f and < 4.5f) back = Math.Max(back, s.Flakes.Count(f => f.Alpha > 0 && (f.X - x) * dir < -100 && f.VX * dir > 500));
+            foreach (ref var f in s.Flakes.AsSpan()) if (!float.IsFinite(f.X + f.Y + f.VX + f.VY)) throw new Exception("lost flake");
+        }
+        Console.WriteLine($"  direction {dir}: {before} flakes, eaten {eaten}, blown at {far:0} px/s, after {s.Visible}"); Check(eaten > before * 0.08f, "hardly any eaten"); Check(far > 300, "not blown"); Check(back < 3, $"{back} came flying from behind him"); Near(s.Visible, before * 0.95f, before * 1.05f, "flakes after");
+    }
+});
+Test("flakes: a cloud that vanishes gives its flakes back to the sky", () =>
+{
+    var s = new SnowSim(new RectangleF(0, 0, 1920, 1080)); var w = new Wind(4); for (int i = 0; i < 100; i++) s.Advance(0.02f, 0, 1, w); for (float t = 1; t < 2; t += 0.02f) s.Advance(0.02f, 0, 1, w, null, null, new Breath(t, 182, 764, 1, 1920)); Check(s.Flakes.Any(f => f.Eaten), "none eaten");
+    for (int i = 0; i < 100; i++) s.Advance(0.02f, 0, 1, w); Check(!s.Flakes.Any(f => f.Eaten || f.Pull > 0), "stuck");
+});
+Test("flakes: the taskbar stays clean only while its drift is on and it is seen", () =>
+{
+    foreach (var (drift, film, clean) in new[] { (true, false, true), (false, false, false), (true, true, false) })
+    {
+        var w = new World(new RectangleF(0, 0, 1920, 1080), new Settings { Drift = drift, Strength = 2 }); var buf = new FlakeInstance[SnowSim.Max]; var bar = new WindowBox(9, 0, 1040, 1920, 1080, true, 200); int over = 0, above = 0;
+        for (int i = 0; i < 150; i++)
+        {
+            w.SetWindows(film ? [new WindowBox(1, 0, 0, 1920, 1080, true), bar] : [bar]); w.AdvanceTo(1 + i * 0.03); if (i < 60) continue; var f = w.Read(buf, new RectangleF(0, 0, 1920, 1080));
+            for (int j = 0; j < f.FlakeCount; j++) { if (buf[j].Y - buf[j].Size >= 1080 || buf[j].X < -buf[j].Size || buf[j].X > 1920 + buf[j].Size) continue; if (buf[j].Y + buf[j].Size > 1041) over++; else if (buf[j].Y > 900) above++; }
+        }
+        Check(above > 100, "no snow above the bar"); Check(clean ? over == 0 : over > 100, $"drift {drift} film {film}: {over} over the bar");
+    }
+});
+Test("flakes: fainter flakes, everything else as before", () =>
+{
+    (float Flakes, float Small, float Caps) Look(int fade) { var w = new World(new RectangleF(0, 0, 1920, 1080), new Settings { FlakeFade = fade }); var buf = new FlakeInstance[SnowSim.Max]; w.SetWindows([new WindowBox(1, 100, 400, 900, 900, true)]); w.AdvanceTo(1); w.GrowCaps(60); for (int i = 0; i < 60; i++) w.AdvanceTo(1 + i * 0.05); var f = w.Read(buf, new RectangleF(0, 0, 1920, 1080)); var v = new CapVertex[24000]; int n = w.ReadCaps(v, new RectangleF(0, 0, 1920, 1080)); return (buf.Take(f.FlakeCount).Where(x => x.Size > 3.45f).Max(x => x.Alpha), buf.Take(f.FlakeCount).Where(x => x.Size < 3.35f).Max(x => x.Alpha), v.Take(n).Max(x => x.Alpha)); }
+    var a = Look(0); var b = Look(1); var c = Look(2); Check(a.Flakes > b.Flakes * 1.5f && b.Flakes > c.Flakes * 1.5f && c.Flakes > 0.1f, $"{a} {b} {c}"); Check(a.Caps == b.Caps && b.Caps == c.Caps, "caps faded too"); Check(a.Small > 0.5f && a.Small == b.Small && b.Small == c.Small, $"small ones faded: {a} {b} {c}");
+});
 Test("updates: numbers from GitHub", () =>
 {
     Check(Release.Parse("v1.10.0") > Release.Parse("v1.9.3"), "compared as text"); Check(Release.Parse("1.5") == new Version(1, 5, 0), "short"); foreach (var bad in new[] { null, "", "v", "beta", "v1.x" }) Check(Release.Parse(bad) == null, "bad " + bad);

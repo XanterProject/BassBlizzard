@@ -4,7 +4,7 @@ namespace Snowfall.Core;
 public struct Frame
 {
     public float Storm, Fog, Whiteout, Snow, FogShift, FogTime, Level, Crack, Shatter, BlowTime, BlowDir, BlowY, BlowOffset, BlowSpan, ToolX, ToolY, ToolTurn, ToolAlpha, ToolLoad;
-    public Stage Stage; public int FlakeCount; public bool Film;
+    public Stage Stage; public int FlakeCount, MouthCount; public bool Film;
     public readonly bool Empty => Snow <= 0 && Level <= 0;
 }
 
@@ -83,7 +83,7 @@ public sealed class World
             if (mouse is { } hand) _caps.Carry(hand.X, hand.Y, dt, snow && _s.Drift && _s.Shovel && _freeze.Level <= 0);
             _caps.Advance(dt, _storm, _s.StrengthFactor, _wind.At(_area.X + _area.Width / 2), snow && (_s.Caps || _s.Drift), _freeze.Level <= 0);
             if (_wall.Any) _wall.Advance(dt, _storm, _s.StrengthFactor, _wind.At(_area.X + _area.Width / 2), snow && _s.Wallpaper, _caps);
-            if (_snowFade > 0) _snow.Advance(dt, _storm, _s.StrengthFactor, _wind, _s.Caps || _s.Drift ? _caps : null, _wall.Any && _s.Wallpaper ? _wall : null);
+            if (_snowFade > 0) _snow.Advance(dt, _storm, _s.StrengthFactor, _wind, _s.Caps || _s.Drift ? _caps : null, _wall.Any && _s.Wallpaper ? _wall : null, snow && _s.Drift ? _caps.Breathing() : Breath.None);
             for (int i = 0; i < _open.Length; i++) _open[i] = Math.Clamp(_open[i] + (_film[i] ? -dt / 0.7f : dt / 2.8f), 0, 1);
             if (_s.Enabled) _freeze.Advance(dt, Idle(), _s.Freeze, _film.Length > 0 && !_film.Contains(false), _s.FreezeScale);
             else if (_freeze.Stage != Stage.None || _freeze.Level > 0) _freeze.Thaw();
@@ -142,7 +142,11 @@ public sealed class World
             }
             (f.BlowTime, f.BlowDir, f.BlowY, f.BlowOffset, f.BlowSpan) = _snowFade > 0 ? _caps.Blowing(view) : (-1, 1, 0, 0, 1920);
             (f.ToolX, f.ToolY, f.ToolTurn, f.ToolAlpha, f.ToolLoad) = (_caps.ToolX - view.X, _caps.ToolY - view.Y, _caps.ToolTurn, _caps.ToolAlpha * _snowFade, _caps.Load / SnowCaps.Full);
-            if (_snowFade > 0) f.FlakeCount = _caps.WriteCrumbs(flakes, _snow.Write(flakes, view, _snowFade), view, _snowFade);
+            if (_snowFade > 0)
+            {
+                var shelves = _s.Drift ? _caps.Shelves() : null; float clear = _s.FlakeOpacity;
+                f.FlakeCount = _caps.WriteCrumbs(flakes, _snow.Write(flakes, view, _snowFade, false, shelves, 0, clear), view, _snowFade); f.MouthCount = _snow.Write(flakes, view, _snowFade, true, shelves, f.FlakeCount, clear) - f.FlakeCount;
+            }
             return f;
         }
     }

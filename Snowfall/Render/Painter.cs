@@ -169,18 +169,20 @@ public sealed unsafe class Painter : IDisposable
             _ctx.PSSetShaderResource(3, _iceSrv!); _ctx.IASetInputLayout(_shardIl); _ctx.IASetVertexBuffer(0, _shardVb!, (uint)sizeof(ShardVertex));
             _ctx.VSSetShader(_shardVs); _ctx.PSSetShader(_shardPs); _ctx.Draw((uint)_shardCount, 0);
         }
-        if (f.FlakeCount > 0) DrawFlakes(flakes, f.FlakeCount);
+        if (f.FlakeCount + f.MouthCount > 0) DrawFlakes(flakes, 0, f.FlakeCount, f.FlakeCount + f.MouthCount);
         if (f.Snow > 0 && (f.Fog > 0.03f || f.Whiteout > 0.002f)) Fullscreen(_fogPs);
         if (f.BlowTime >= 0 && f.BlowY > 0) Fullscreen(_windPs);
+        if (f.MouthCount > 0) DrawFlakes(flakes, f.FlakeCount, f.MouthCount, 0); // these fly into his mouth, so over the cloud
         if (f.ToolAlpha > 0 && f.ToolX > -140 && f.ToolX < _w + 140 && f.ToolY > -60 && f.ToolY < _h + 140)
             Fullscreen(_toolPs);
     }
 
-    void DrawFlakes(FlakeInstance[] flakes, int count)
+    /// <param name="upload">How many flakes to send to the video card first, 0 if they are there already.</param>
+    void DrawFlakes(FlakeInstance[] flakes, int from, int count, int upload)
     {
-        var m = _ctx.Map(_flakes, MapMode.WriteDiscard); flakes.AsSpan(0, count).CopyTo(new Span<FlakeInstance>((void*)m.DataPointer, SnowSim.Max)); _ctx.Unmap(_flakes);
+        if (upload > 0) { var m = _ctx.Map(_flakes, MapMode.WriteDiscard); flakes.AsSpan(0, upload).CopyTo(new Span<FlakeInstance>((void*)m.DataPointer, SnowSim.Max)); _ctx.Unmap(_flakes); }
         _ctx.IASetInputLayout(_flakeIl); _ctx.IASetPrimitiveTopology(PrimitiveTopology.TriangleStrip); _ctx.IASetVertexBuffer(0, _flakes, (uint)sizeof(FlakeInstance));
-        _ctx.VSSetShader(_flakeVs); _ctx.PSSetShader(_flakePs); _ctx.DrawInstanced(4, (uint)count, 0, 0);
+        _ctx.VSSetShader(_flakeVs); _ctx.PSSetShader(_flakePs); _ctx.DrawInstanced(4, (uint)count, 0, (uint)from);
     }
 
     float _hop;
@@ -197,7 +199,7 @@ public sealed unsafe class Painter : IDisposable
             _ctx.IASetInputLayout(_wallIl); _ctx.IASetPrimitiveTopology(PrimitiveTopology.TriangleStrip); _ctx.IASetVertexBuffer(0, _wallVb!, (uint)sizeof(WallColumn)); _ctx.IASetVertexBuffer(1, _wallVb!, (uint)sizeof(WallColumn), (uint)sizeof(WallColumn));
             _ctx.PSSetShaderResource(5, _shapesSrv!); _ctx.VSSetShader(_wallVs); _ctx.PSSetShader(_wallPs); _ctx.DrawInstanced(4, (uint)v.Count - 1, 0, 0);
         }
-        if (v.CrumbCount > 0) DrawFlakes(v.Crumbs, v.CrumbCount);
+        if (v.CrumbCount > 0) DrawFlakes(v.Crumbs, 0, v.CrumbCount, v.CrumbCount);
         if (v.VeilCount == 0) return;
         var q = _ctx.Map(_veilVb, MapMode.WriteDiscard); v.Veils.AsSpan(0, v.VeilCount).CopyTo(new Span<Veil>((void*)q.DataPointer, v.Veils.Length)); _ctx.Unmap(_veilVb);
         _ctx.OMSetBlendState(_erase); _ctx.IASetInputLayout(_veilIl); _ctx.IASetPrimitiveTopology(PrimitiveTopology.TriangleStrip); _ctx.IASetVertexBuffer(0, _veilVb, (uint)sizeof(Veil));

@@ -143,6 +143,7 @@ sealed class App : ApplicationContext
         Flag("Лопатка", () => _s.Shovel, v => _s.Shovel = v, needs: () => _s.Snow && _s.Drift);
         m.Items.Add(new ToolStripSeparator());
         Choice("Сколько снега", ["Слабо", "Средне", "Сильно"], () => _s.Strength, v => _s.Strength = v);
+        Choice("Прозрачность снежинок", ["Обычные", "Полупрозрачные", "Едва заметные"], () => _s.FlakeFade, v => _s.FlakeFade = v);
         Choice("Когда замерзает экран", ["Быстро (30 с, 1 и 2 мин)", "Обычно (1, 2 и 4 мин)", "Долго (3, 6 и 12 мин)"], () => _s.FreezeSpeed, v => _s.FreezeSpeed = v);
         var sound = new ToolStripMenuItem("Аудиоустройство"); m.Items.Add(sound); _refresh.Add(() => sound.Enabled = _s.Enabled && _s.Music); sound.DropDownItems.Add("…"); sound.DropDownOpening += (_, _) => FillSound(sound);
         m.Items.Add(new ToolStripSeparator());

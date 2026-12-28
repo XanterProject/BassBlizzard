@@ -21,12 +21,15 @@ public sealed class Settings
     public bool Updates { get; set; } = true;
     public string ToldVersion { get; set; } = "";
     public int Strength { get; set; } = 1;
+    /// <summary>How well the falling flakes are seen, all but the smallest: 0 normal, 1 half transparent, 2 hardly visible.</summary>
+    public int FlakeFade { get; set; }
     public int FreezeSpeed { get; set; } = 1;
     /// <summary>Output the storm listens to; empty for the Windows default. The name is only for the menu while the device is away.</summary>
     public string AudioDevice { get; set; } = "";
     public string AudioName { get; set; } = "";
 
     public float StrengthFactor => Strength switch { 0 => 0.45f, 2 => 1.8f, _ => 1f };
+    public float FlakeOpacity => FlakeFade switch { 1 => 0.55f, 2 => 0.25f, _ => 1f };
     public float Loudness => SoundVolume switch { 0 => 0.5f, 2 => 1.8f, _ => 1f };
     public float FreezeScale => FreezeSpeed switch { 0 => 0.5f, 2 => 3f, _ => 1f };
 
@@ -37,6 +40,7 @@ public sealed class Settings
         {
             var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(path)) ?? new Settings();
             s.Strength = Math.Clamp(s.Strength, 0, 2);
+            s.FlakeFade = Math.Clamp(s.FlakeFade, 0, 2);
             s.SoundVolume = Math.Clamp(s.SoundVolume, 0, 2);
             s.FreezeSpeed = Math.Clamp(s.FreezeSpeed, 0, 2); s.AudioDevice ??= ""; s.AudioName ??= ""; s.ToldVersion ??= "";
             return s;
