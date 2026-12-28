@@ -1,6 +1,7 @@
 * text=auto
 *.sh text eol=lf
 *.jpg binary
+*.gif binary
 *.ico binary
 # shared with the wallpaper generator, must stay byte for byte the same
 *.png binary
