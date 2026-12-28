@@ -46,6 +46,22 @@ if (args.Length > 0 && args[0] == "wallpapers")
     }); th.SetApartmentState(ApartmentState.STA); th.Start(); th.Join(); return 0;
 }
 
+// What GitHub answers about the latest release: dotnet run --project Snowfall.Tests -- updates
+if (args.Length > 0 && args[0] == "updates") { Console.WriteLine($"mine {UpdateCheck.Mine}, latest {UpdateCheck.Latest().Result?.ToString() ?? "unknown"}"); return 0; }
+
+// Plays a very quiet storm for a few seconds and shows whether the program hears itself: dotnet run --project Snowfall.Tests -- echo
+if (args.Length > 0 && args[0] == "echo")
+{
+    // echo <n>: use output n for both, best one where nothing plays; echo <n> <k>: play on n, listen to k
+    var outs = AudioListener.Outputs(); for (int i = 0; i < outs.Count; i++) Console.WriteLine($"{i}: {outs[i].Name}"); if (args.Length < 2) return 0; string at = outs[int.Parse(args[1])].Id, hear = args.Length > 2 ? outs[int.Parse(args[2])].Id : at;
+    using var voice = new SoundOutput(at); var both = new List<(float Raw, float Left)>(); var clean = new StormMeter(); var deaf = new StormMeter(); var gate = new object();
+    using var ear = new AudioListener((r, b, d) => { var (l, lb) = voice.Own.Remove(r, b, SoundOutput.Now); lock (gate) { both.Add((r, l)); clean.Push(l, lb, d); clean.Advance(d); deaf.Push(r, b, d); deaf.Advance(d); } }, () => hear) { OwnSound = () => voice.Own.Heard(SoundOutput.Now) };
+    ear.WatchAll = true; Thread.Sleep(1500); bool before = ear.AnySound; lock (gate) both.Clear(); var scene = new SoundScene { WindLeft = 900, WindRight = 900, Snow = 1, Presence = 1, Winds = true, Effects = true, Volume = 0.12f, BlowTime = -1, Snowy = new Heard { Dug = 60 } };
+    for (int i = 0; i < 230; i++) { voice.Mixer.Set(scene, 0.03f); voice.Wake(); Thread.Sleep(30); }
+    lock (gate) Console.WriteLine($"same device {voice.Device == ear.Device}, blocks {both.Count}, raw peak {both.Max(x => x.Raw):0.0000} mean {both.Average(x => x.Raw):0.0000}, after removal peak {both.Max(x => x.Left):0.0000} mean {both.Average(x => x.Left):0.00000}; storm with removal {clean.Storm:0.000} playing {clean.Playing}, without {deaf.Storm:0.000} playing {deaf.Playing}; hears us {ear.HearsUs}; others sounding before {before}, now {ear.AnySound}");
+    return 0;
+}
+
 int failed = 0, passed = 0; bool skip = args.Contains("live"); string? only = args.FirstOrDefault(a => a.StartsWith("only:"))?[5..]; // only:drift runs the tests with this word in the name
 int[]? part = args.FirstOrDefault(a => a.StartsWith("part:"))?[5..].Split('/').Select(int.Parse).ToArray(); int turn = 0; // part:2/4 runs every fourth test, so four copies can share the work
 void Test(string name, Action body)
@@ -471,6 +487,78 @@ if (args.Contains("live"))
     });
     ui.SetApartmentState(ApartmentState.STA); ui.Start(); ui.Join();
 }
+
+Test("updates: numbers from GitHub", () =>
+{
+    Check(Release.Parse("v1.10.0") > Release.Parse("v1.9.3"), "compared as text"); Check(Release.Parse("1.5") == new Version(1, 5, 0), "short"); foreach (var bad in new[] { null, "", "v", "beta", "v1.x" }) Check(Release.Parse(bad) == null, "bad " + bad);
+    Check(Release.FromAnswer("{\"tag_name\":\"v1.5.0\"}") == new Version(1, 5, 0), "answer"); foreach (var bad in new[] { "", "[]", "{}", "{\"tag_name\":5}", "<html>" }) Check(Release.FromAnswer(bad) == null, "bad answer " + bad);
+});
+Test("updates: told once per version, a build without a number keeps quiet", () =>
+{
+    Version old = new(1, 4, 1), next = new(1, 5, 0); Check(Release.Tell(old, next, ""), "new"); Check(!Release.Tell(old, next, "1.5.0"), "twice"); Check(Release.Tell(old, new(1, 5, 1), "1.5.0"), "the one after");
+    Check(!Release.Tell(next, next, "") && !Release.Tell(next, old, ""), "not newer"); Check(!Release.Tell(old, null, ""), "offline"); Check(!Release.Tell(Release.Unknown, next, ""), "no number");
+});
+SoundScene Scene(Action<SoundScene[]>? change = null) { var a = new[] { new SoundScene { Snow = 1, Presence = 1, Winds = true, Effects = true, Volume = 1, BlowTime = -1 } }; change?.Invoke(a); return a[0]; }
+(float L, float R, float Top) Sound(SoundMixer m, float seconds, SoundScene s, bool once = false)
+{
+    double l = 0, r = 0; float top = 0; int n = 0; var buf = new float[SoundMixer.Rate / 50 * 2];
+    for (float t = 0; t < seconds; t += 0.02f) { m.Set(s, 0.02f); if (once) s.Snowy = default; m.Render(buf); for (int i = 0; i < buf.Length; i += 2) { l += buf[i] * buf[i]; r += buf[i + 1] * buf[i + 1]; top = Math.Max(top, Math.Max(Math.Abs(buf[i]), Math.Abs(buf[i + 1]))); n++; } }
+    return ((float)Math.Sqrt(l / n), (float)Math.Sqrt(r / n), top);
+}
+Test("sound: off by default and fully silent when off", () =>
+{
+    var d = new Settings(); Check(!d.SoundWind && !d.SoundEffects, "on by default"); var m = new SoundMixer(SoundOutput.Load, 1);
+    var s = Scene(a => { a[0].Winds = a[0].Effects = false; a[0].Snowy = new Heard { Dug = 100, Fell = 5000, Thrown = 1 }; a[0].BlowTime = 0; a[0].Stage = Stage.Ice; }); Check(Sound(m, 1, s).Top == 0 && m.Silent, "sounds");
+});
+Test("sound: a storm is louder than calm, music and films quieten it", () =>
+{
+    float Loud(Action<SoundScene[]> c) { var m = new SoundMixer(SoundOutput.Load, 1); var s = Scene(c); Sound(m, 3, s); return Sound(m, 4, s).L; }
+    float calm = Loud(a => a[0].WindLeft = a[0].WindRight = 45), storm = Loud(a => a[0].WindLeft = a[0].WindRight = 1100), music = Loud(a => { a[0].WindLeft = a[0].WindRight = 1100; a[0].Music = true; }), film = Loud(a => { a[0].WindLeft = a[0].WindRight = 1100; a[0].Presence = 0; });
+    Console.WriteLine($"  wind rms calm {calm:0.0000} storm {storm:0.0000} under music {music:0.0000}"); Check(calm is > 0.001f and < 0.006f && storm is > 0.015f and < 0.04f && music < storm * 0.6f && film < 1e-4f, $"{calm} {storm} {music} {film}");
+});
+Test("sound: the wind follows what the flakes do", () =>
+{
+    foreach (bool loud in new[] { false, true })
+    {
+        var w = new World(new RectangleF(0, 0, 3840, 1080), new Settings { SoundWind = true }); var m = new SoundMixer(SoundOutput.Load, 1); var buf = new float[SoundMixer.Rate / 25 * 2]; var all = new List<float>();
+        for (int i = 0; i < 1500; i++)
+        {
+            for (int j = 0; j < 2; j++) w.PushAudio(loud ? 0.4f * (1 + 0.4f * MathF.Sin(i)) : 0, loud ? 0.25f * (1 + 0.4f * MathF.Sin(i)) : 0, 0.02f); w.AdvanceTo(1 + i * 0.04); m.Set(w.Listen(), 0.04f); m.Render(buf);
+            if (i > 250) { double q = 0; foreach (float x in buf) q += x * x; all.Add((float)Math.Sqrt(q / buf.Length)); }
+        }
+        all.Sort(); float mid = all[all.Count / 2], top = all[all.Count * 98 / 100]; Console.WriteLine($"  {(loud ? "storm" : "calm ")} median {mid:0.0000} gusts {top:0.0000} storm {w.Storm:0.00}"); Check(loud ? mid > 0.004f && top < 0.05f : top < 0.012f, "loudness");
+    }
+});
+Test("sound: every event is heard, never clips and ends", () =>
+{
+    foreach (var (name, c) in new (string, Action<SoundScene[]>)[] { ("dig", a => a[0].Snowy.Dug = 80), ("throw", a => a[0].Snowy.Thrown = 1), ("fall", a => a[0].Snowy.Fell = 4000), ("frost", a => a[0].Stage = Stage.Frost), ("ice", a => a[0].Stage = Stage.Ice), ("break", a => a[0].Stage = Stage.Breaking), ("sven", a => a[0].BlowTime = 0) })
+    {
+        var m = new SoundMixer(SoundOutput.Load, 3); var (l, r, top) = Sound(m, 1.5f, Scene(a => { a[0].Winds = false; c(a); }), once: true); Console.WriteLine($"  {name,-6} peak {top:0.00}"); Check(top is > 0.015f and < 1, $"{name} peak {top}");
+        Sound(m, 7, Scene(a => { a[0].Winds = false; a[0].Stage = Stage.None; })); Check(m.Voices == 0 && m.Silent, name + " never ends");
+    }
+});
+Test("sound: digging on the left is heard on the left, Sven turns with his wind", () =>
+{
+    var m = new SoundMixer(SoundOutput.Load, 2); var a = Sound(m, 2, Scene(x => { x[0].Winds = false; x[0].Snowy = new Heard { Dug = 60, DugAt = -1 }; })); Check(a.L > a.R * 2, $"{a}");
+    foreach (int dir in new[] { 1, -1 }) { var s = Sound(new SoundMixer(SoundOutput.Load, 2), 0.7f, Scene(x => { x[0].Winds = false; x[0].BlowTime = 0; x[0].BlowDir = dir; })); Check(dir > 0 ? s.L > s.R * 2 : s.R > s.L * 2, $"dir {dir} {s}"); }
+});
+Test("sound: own voice is taken away, music on top of it stays", () =>
+{
+    var m = new SoundMixer(SoundOutput.Load, 5); var own = new OwnVoice(); var alone = new StormMeter(); var song = new StormMeter(); var pure = new StormMeter(); var buf = new float[SoundMixer.Rate / 50 * 2]; var late = new Queue<(float, float)>(); var measure = new OwnVoice(); float k = 1 - MathF.Exp(-MathF.Tau * 150 / SoundMixer.Rate), p1 = 0, p2 = 0;
+    for (int i = 0; i < 1000; i++)
+    {
+        m.Set(Scene(a => { a[0].WindLeft = a[0].WindRight = 1100; a[0].Volume = 1.8f; a[0].Snowy.Dug = 50; }), 0.02f); m.Render(buf); own.Played(buf, i * 0.02); double q = 0, b = 0; for (int j = 0; j < buf.Length; j += 2) { float s = (buf[j] + buf[j + 1]) / 2; p1 += (s - p1) * k; p2 += (p1 - p2) * k; q += s * s; b += p2 * p2; }
+        late.Enqueue(((float)Math.Sqrt(q / (buf.Length / 2)), (float)Math.Sqrt(b / (buf.Length / 2)))); if (late.Count < 8) continue; var (loud, bass) = late.Dequeue(); // 160 ms later
+        var (l, lb) = own.Remove(loud, bass, i * 0.02); alone.Push(l, lb, 0.02f); alone.Advance(0.02f);
+        float beat = 0.2f * (1 + 0.4f * MathF.Sin(i * 0.25f)), low = beat * 0.6f; pure.Push(beat, low, 0.02f); pure.Advance(0.02f); var (g, gb) = own.Remove(MathF.Sqrt(beat * beat + loud * loud), MathF.Sqrt(low * low + bass * bass), i * 0.02); song.Push(g, gb, 0.02f); song.Advance(0.02f);
+    }
+    Console.WriteLine($"  storm alone {alone.Storm:0.000}, song {pure.Storm:0.00}, song under own wind {song.Storm:0.00}"); Check(alone.Storm < 0.02f && !alone.Playing, "hears itself"); Check(pure.Storm > 0.3f && Math.Abs(song.Storm - pure.Storm) < 0.25f, "song lost");
+});
+Test("sound: moving a window and throwing from the shovel reach the ear", () =>
+{
+    var c = new SnowCaps(1); WindowBox B(int l) => new(1, l, 400, l + 900, 900, true); c.SetWindows([B(100)]); for (int i = 0; i < 1200; i++) c.Advance(0.05f, 0, 1, 0, true); c.TakeHeard();
+    c.SetWindows([B(300)]); var h = c.TakeHeard(); Check(h.Fell > 500, $"fell {h.Fell}"); Check(c.TakeHeard().Fell == 0, "heard twice");
+});
 
 Console.WriteLine($"{passed} passed, {failed} failed");
 return failed == 0 ? 0 : 1;

@@ -28,6 +28,10 @@ public sealed class SnowCaps
     readonly List<Cap> _caps = new(); readonly List<Crumb> _crumbs = new(); readonly Random _rng;
     public SnowCaps(int seed = 0) => _rng = seed == 0 ? new Random() : new Random(seed);
 
+    /// <summary>For the sounds: what happened to the snow since the last call. Places are desktop pixels.</summary>
+    public Heard TakeHeard() { var h = _heard; _heard = default; return h; }
+    Heard _heard;
+
     public int Falling => _crumbs.Count;
     float R() => _rng.NextSingle();
     static float Bumps(int column) => 0.5f + 0.25f * MathF.Sin(column * 0.13f) + 0.15f * MathF.Sin(column * 0.31f + 2) + 0.10f * MathF.Sin(column * 0.057f + 4);
@@ -73,6 +77,7 @@ public sealed class SnowCaps
         for (int j = from; j < to; j++)
         {
             if (c.Seen[j] < 0.3f) { c.H[j] = 0; continue; }
+            if (c.H[j] > 0.6f) { _heard.Fell += c.H[j]; _heard.FellAt = (c.Box.L + c.Box.R) / 2f; }
             for (float left = c.H[j]; left > 0.6f && _crumbs.Count < MaxCrumbs; left -= 7)
                 if (R() < left / 7) _crumbs.Add(new Crumb { X = (c.First + j + R()) * Cell, Y = c.Box.T - R() * c.H[j], VX = (R() - 0.5f) * 70, VY = -R() * 60, Size = 2 + 4.8f * R(), Rot = R() * 6, Life = 2.5f + R(), Snow = c.Bar ? 0 : 7 });
             c.H[j] = 0;
@@ -297,7 +302,7 @@ public sealed class SnowCaps
             float off = ((c.First + j + 0.5f) * Cell - x) / Palm, near = 1 - off * off; if (near <= 0 || c.Seen[j] < 0.5f) continue;
             float half = Palm * MathF.Sqrt(near), low = c.Box.T - y - half, high = c.Box.T - y + half; if (low < 14) low = 0;
             float cut = Math.Min((Math.Min(c.H[j], high) - low) * Math.Min(1, near * share), Full - Load); if (cut <= 0) continue;
-            c.H[j] -= cut; Load += cut;
+            c.H[j] -= cut; Load += cut; _heard.Dug += cut; _heard.DugAt = x;
         }
     }
 
@@ -328,7 +333,7 @@ public sealed class SnowCaps
     /// <summary>Snow leaves the shovel as clumps that fall and lie down where they land.</summary>
     void Drop(float amount, float speed)
     {
-        amount = Math.Min(amount, Load); if (amount <= 0) return; if (Load - amount < 2) amount = Load; Load -= amount;
+        amount = Math.Min(amount, Load); if (amount <= 0) return; if (Load - amount < 2) amount = Load; Load -= amount; _heard.DugAt = ToolX; if (speed > 0) _heard.Thrown += amount / Full; else _heard.Poured += amount;
         int n = Math.Clamp((int)(amount / 6), 1, 130); float along = Math.Clamp(speed * 0.6f, 0, 800);
         for (int i = 0; i < n; i++)
         {
@@ -383,7 +388,7 @@ public sealed class SnowCaps
                     if (c.Seen[j] < 0.5f || c.H[j] < 0.2f || y < c.Box.T - c.H[j] - 12) continue;
                     float cx = (c.First + j + 0.5f) * Cell, near = 1 - (cx - x) * (cx - x) / (Radius * Radius); if (near <= 0) continue;
                     float cut = Math.Min(c.H[j], near * each * touch * (2.2f + 6 * force + Math.Min(c.H[j], 60) * (0.10f + 1.7f * force)));
-                    c.H[j] -= cut; int to = j + push * (2 + _rng.Next(6)); // spread out, or the snow lines up in spikes
+                    c.H[j] -= cut; _heard.Dug += cut; _heard.DugAt = cx; int to = j + push * (2 + _rng.Next(6)); // spread out, or the snow lines up in spikes
                     if (push != 0 && to >= 0 && to < c.H.Length && c.Open[to]) c.H[to] = Math.Min(c.H[to] + cut * 0.15f, c.Most + 6);
                     if (_crumbs.Count < MaxCrumbs && R() < cut * 0.22f)
                         _crumbs.Add(new Crumb { X = cx + (R() - 0.5f) * Cell, Y = c.Box.T - c.H[j], VX = Math.Clamp(dx / dt * 0.12f, -260, 260) * (0.5f + R()), VY = -40 - 90 * R() * (0.3f + force), Size = 1.8f + 4.2f * R(), Rot = R() * 6, Life = 2.5f + R(), Snow = 4.5f });

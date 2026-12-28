@@ -102,6 +102,21 @@ public sealed class World
     internal float WallAt(float x, float y) { lock (_lock) return _wall.HeightAt(x, y); }
     internal float WallTotal { get { lock (_lock) return _wall.Total; } }
     internal void GrowWall(float seconds) { lock (_lock) for (float t = 0; t < seconds; t += 0.1f) _wall.Advance(0.1f, 0, 1, 0, true); }
+    /// <summary>What there is to hear now. Clears the counters, so only one listener may ask.</summary>
+    public SoundScene Listen()
+    {
+        lock (_lock)
+        {
+            var h = _caps.TakeHeard(); float middle = _area.X + _area.Width / 2; float Place(float x) => Math.Clamp((x - middle) / (_area.Width / 2), -1, 1); h.FellAt = Place(h.FellAt); h.DugAt = Place(h.DugAt);
+            float time = -1, dir = 1; foreach (var v in _screens) { var b = _caps.Blowing(v); if (b.Time >= 0) (time, dir) = (b.Time, b.Dir); }
+            return new SoundScene
+            {
+                WindLeft = _wind.At(_area.X + _area.Width * 0.2f), WindRight = _wind.At(_area.X + _area.Width * 0.8f),
+                Snow = _s.Enabled ? 1 : 0, Presence = _film.Contains(true) || Idle() > 420 ? 0 : 1, Music = _meter.Playing, Winds = _s.SoundWind && _s.Snow, Effects = _s.SoundEffects, Volume = _s.Loudness,
+                Snowy = h, Stage = _freeze.Stage, Crack = _freeze.Crack, BlowTime = time, BlowDir = dir
+            };
+        }
+    }
     public void CallWind() { lock (_lock) if (_freeze.Level <= 0) _caps.CallWind(_wind.At(0) >= 0 ? 1 : -1); }
     internal void GrowCaps(float seconds) { lock (_lock) for (float t = 0; t < seconds; t += 0.05f) _caps.Advance(0.05f, 0, 1, 0, true); }
     internal float CapAt(long id, float x) { lock (_lock) return _caps.HeightAt(id, x); }

@@ -10,6 +10,9 @@ sealed class AudioListener : IDisposable
     /// <summary>While WatchAll is on: does any output play right now?</summary>
     public bool AnySound => _any; public bool WatchAll { set => _watch = value; } volatile bool _any, _watch;
     /// <summary>The chosen output if another program holds it exclusively; the default one is heard meanwhile.</summary>
+    public string? Device => _device; volatile string? _device;
+    /// <summary>True while our own sounds play: then only the sounds of other programs count.</summary>
+    public Func<bool> OwnSound = () => false;
     public string? Busy => _busy; volatile string? _busy;
     public float BassHertz => _pitch?.Hertz ?? 0;
     /// <param name="wanted">Id of the output to listen to, empty for the Windows default. Asked again all the time.</param>
@@ -31,12 +34,37 @@ sealed class AudioListener : IDisposable
     {
         WasapiLoopbackCapture? c = null; try { c = new WasapiLoopbackCapture(devices.GetDevice(id)); c.StartRecording(); return true; } catch (Exception) { return false; } finally { Stop(ref c); }
     }
-    static bool Sounding(MMDeviceEnumerator devices)
+    static bool Sounding(MMDeviceEnumerator devices, bool own)
     {
+        if (own)
+        {
+            uint me = (uint)Environment.ProcessId;
+            try
+            {
+                foreach (var d in devices.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
+                    using (d) { var all = d.AudioSessionManager.Sessions; for (int i = 0; i < all.Count; i++) { using var s = all[i]; if (s.GetProcessID != me && s.AudioMeterInformation.MasterPeakValue > 0.002f) return true; } }
+            }
+            catch (Exception) { } // a device or a program left in the middle of the list
+            return false;
+        }
         try { foreach (var d in devices.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active)) using (d) if (d.AudioMeterInformation.MasterPeakValue > 0.002f) return true; }
         catch (Exception) { } // a device left in the middle of the list
         return false;
     }
+    /// <summary>Does our own sound go to the output we listen to? Windows lets the user send every program elsewhere, so look instead of guessing. Null if it does not play at all.</summary>
+    static bool? OursIsOn(MMDeviceEnumerator devices, string id)
+    {
+        bool? res = null; uint me = (uint)Environment.ProcessId;
+        try
+        {
+            foreach (var d in devices.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
+                using (d) { var all = d.AudioSessionManager.Sessions; for (int i = 0; i < all.Count; i++) { using var s = all[i]; if (s.GetProcessID == me && s.State == NAudio.CoreAudioApi.Interfaces.AudioSessionState.AudioSessionStateActive && s.AudioMeterInformation.MasterPeakValue > 0) { if (d.ID == id) return true; res = false; } } }
+        }
+        catch (Exception) { } // a device or a program left in the middle of the list
+        return res;
+    }
+    /// <summary>False once our own sound is known to go to another output than the one we listen to.</summary>
+    public bool HearsUs => _hearsUs; volatile bool _hearsUs = true;
     static bool Works(MMDeviceEnumerator devices, string id) { try { using var d = devices.GetDevice(id); return d.State == DeviceState.Active; } catch (Exception) { return false; } } // unplugged for good
 
     void Loop()
@@ -45,14 +73,15 @@ sealed class AudioListener : IDisposable
         using var devices = new MMDeviceEnumerator();
         do
         {
-            _any = _watch && Sounding(devices); string wanted = _wanted();
+            _hearsUs = !OwnSound() || id == null || (OursIsOn(devices, id) ?? _hearsUs);
+            _any = _watch && Sounding(devices, OwnSound()); string wanted = _wanted();
             if (_busy != null && wanted != _busy) _busy = null;
             if (_busy != null && Environment.TickCount64 >= retry) { if (Opens(devices, _busy)) _busy = null; else retry = Environment.TickCount64 + 15000; }
             try
             {
                 string? now = devices.HasDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia) ? devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia).ID : null;
                 now = Choose(wanted, now, x => x != _busy && Works(devices, x)); if (now == id && !dead) continue;
-                Stop(ref cap); id = now; dead = false; if (id == null) { Log.Write("No audio output"); continue; }
+                Stop(ref cap); id = _device = now; dead = false; if (id == null) { Log.Write("No audio output"); continue; }
                 var dev = devices.GetDevice(id); cap = new WasapiLoopbackCapture(dev); var f = cap.WaveFormat; _lp1 = _lp2 = 0; _pitch = new(f.SampleRate);
                 cap.DataAvailable += (_, e) => Measure(e.Buffer, e.BytesRecorded, f);
                 cap.RecordingStopped += (_, _) => dead = true;
