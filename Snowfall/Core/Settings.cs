@@ -20,6 +20,7 @@ public sealed class Settings
     /// <summary>Ask GitHub about new versions once a day; the last one the user was told about.</summary>
     public bool Updates { get; set; } = true;
     public string ToldVersion { get; set; } = "";
+    /// <summary>Bounds between which music moves the amount of snow: 0 weak, 1 medium, 2 strong, SnowAmount.Auto for all of it.</summary>
     public int Strength { get; set; } = 1;
     /// <summary>How well the falling flakes are seen, all but the smallest: 0 normal, 1 half transparent, 2 hardly visible.</summary>
     public int FlakeFade { get; set; }
@@ -28,7 +29,8 @@ public sealed class Settings
     public string AudioDevice { get; set; } = "";
     public string AudioName { get; set; } = "";
 
-    public float StrengthFactor => Strength switch { 0 => 0.45f, 2 => 1.8f, _ => 1f };
+    /// <summary>Auto lives on music, so without it the weakest snow takes its place.</summary>
+    public void Fit() => Strength = Math.Clamp(Strength, Music ? SnowAmount.Auto : 0, 2);
     public float FlakeOpacity => FlakeFade switch { 1 => 0.55f, 2 => 0.25f, _ => 1f };
     public float Loudness => SoundVolume switch { 0 => 0.5f, 2 => 1.8f, _ => 1f };
     public float FreezeScale => FreezeSpeed switch { 0 => 0.5f, 2 => 3f, _ => 1f };
@@ -39,7 +41,7 @@ public sealed class Settings
         try
         {
             var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(path)) ?? new Settings();
-            s.Strength = Math.Clamp(s.Strength, 0, 2);
+            s.Fit();
             s.FlakeFade = Math.Clamp(s.FlakeFade, 0, 2);
             s.SoundVolume = Math.Clamp(s.SoundVolume, 0, 2);
             s.FreezeSpeed = Math.Clamp(s.FreezeSpeed, 0, 2); s.AudioDevice ??= ""; s.AudioName ??= ""; s.ToldVersion ??= "";

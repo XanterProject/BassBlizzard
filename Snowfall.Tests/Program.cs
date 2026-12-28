@@ -442,7 +442,7 @@ if (args.Contains("live"))
         Flag("Всё включено", s => s.Enabled); Flag("Падающий снег", s => s.Snow); Flag("Буря под музыку", s => s.Music); Flag("Белая мгла на громких местах", s => s.Whiteout); Flag("Снег на окнах", s => s.Caps); Flag("Сугроб на панели задач", s => s.Drift); Flag("Снег на обоях", s => s.Wallpaper); Flag("Лопатка", s => s.Shovel); Flag("Снег подпрыгивает от баса", s => s.Shake); Flag("Экран замерзает без движения", s => s.Freeze); Flag("При видео на весь экран только иней по краям", s => s.SkipFullscreen);
         void Choice(string t, Func<Settings, int> get) => Test("tray: " + t, () =>
         { foreach (int k in new[] { 0, 2, 1 }) { ((ToolStripMenuItem)Item(t).DropDownItems[k]).PerformClick(); Check(get(app.Current) == k && ((ToolStripMenuItem)Item(t).DropDownItems[k]).Checked, "choice " + k); } });
-        Choice("Сколько снега", s => s.Strength); Choice("Когда замерзает экран", s => s.FreezeSpeed);
+        Choice("Сколько снега", s => s.Strength + 1); Test("tray: without music Auto gives way to the weakest snow", () => { var auto = (ToolStripMenuItem)Item("Сколько снега").DropDownItems[0]; auto.PerformClick(); Check(app.Current.Strength == SnowAmount.Auto && Settings.Load(file).Strength == SnowAmount.Auto, "not chosen"); Item("Буря под музыку").PerformClick(); Check(app.Current.Strength == 0 && !auto.Enabled && !auto.Checked, "still there"); Item("Буря под музыку").PerformClick(); Check(auto.Enabled && app.Current.Strength == 0, "not back"); ((ToolStripMenuItem)Item("Сколько снега").DropDownItems[2]).PerformClick(); }); Choice("Когда замерзает экран", s => s.FreezeSpeed);
         Test("tray: the sound to listen to", () =>
         {
             var top = Item("Аудиоустройство"); app.FillSound(top); ToolStripMenuItem[] All() => top.DropDownItems.OfType<ToolStripMenuItem>().ToArray(); if (All().Length < 2) return; // no sound card here
@@ -526,6 +526,36 @@ Test("flakes: fainter flakes, everything else as before", () =>
 {
     (float Flakes, float Small, float Caps) Look(int fade) { var w = new World(new RectangleF(0, 0, 1920, 1080), new Settings { FlakeFade = fade }); var buf = new FlakeInstance[SnowSim.Max]; w.SetWindows([new WindowBox(1, 100, 400, 900, 900, true)]); w.AdvanceTo(1); w.GrowCaps(60); for (int i = 0; i < 60; i++) w.AdvanceTo(1 + i * 0.05); var f = w.Read(buf, new RectangleF(0, 0, 1920, 1080)); var v = new CapVertex[24000]; int n = w.ReadCaps(v, new RectangleF(0, 0, 1920, 1080)); return (buf.Take(f.FlakeCount).Where(x => x.Size > 3.45f).Max(x => x.Alpha), buf.Take(f.FlakeCount).Where(x => x.Size < 3.35f).Max(x => x.Alpha), v.Take(n).Max(x => x.Alpha)); }
     var a = Look(0); var b = Look(1); var c = Look(2); Check(a.Flakes > b.Flakes * 1.5f && b.Flakes > c.Flakes * 1.5f && c.Flakes > 0.1f, $"{a} {b} {c}"); Check(a.Caps == b.Caps && b.Caps == c.Caps, "caps faded too"); Check(a.Small > 0.5f && a.Small == b.Small && b.Small == c.Small, $"small ones faded: {a} {b} {c}");
+});
+Test("amount: music warms the snow slowly, silence cools it fast, a pause between songs does not", () =>
+{
+    var a = new SnowAmount(); void Run(float seconds, float storm, int strength = SnowAmount.Auto) { for (float t = 0; t < seconds; t += 0.1f) { float was = a.Factor; a.Advance(0.1f, strength, true, storm > 0, storm); if (t > 0) Check(Math.Abs(a.Factor - was) < 0.05f, "a jump"); } }
+    Run(1, 0); Near(a.Factor, 0.025f, 0.027f, "cold"); Run(60, 0.5f); Near(a.Factor, 0.03f, 0.2f, "after 1 minute"); Run(150, 0.5f); Near(a.Factor, 0.35f, 0.6f, "after 3.5"); Run(240, 0.5f); Near(a.Factor, 0.85f, 1.2f, "after 7.5"); Run(330, 0.5f); Near(a.Factor, 1.75f, 1.8f, "after 13");
+    Run(9, 0); Near(a.Factor, 1.75f, 1.8f, "pause"); Run(15, 0); Near(a.Factor, 0.9f, 1.5f, "cooling"); Run(55, 0); Near(a.Factor, 0.025f, 0.027f, "cold again");
+    Run(1500, 0.15f); Near(a.Factor, 0.6f, 1.2f, "quiet music");
+});
+Test("amount: every strength floats between its own bounds and flows into another", () =>
+{
+    foreach (var (strength, low, high) in new[] { (0, 0.026f, 0.45f), (1, 0.45f, 1f), (2, 1f, 1.8f) })
+    {
+        var a = new SnowAmount(); a.Advance(0.1f, strength, true, false, 0); Near(a.Factor, low - 0.001f, low + 0.001f, "low " + strength); for (int i = 0; i < 9000; i++) a.Advance(0.1f, strength, true, true, 0.6f); Near(a.Factor, high - 0.01f, high + 0.01f, "high " + strength);
+        for (int i = 0; i < 10; i++) { float was = a.Factor; a.Advance(0.1f, (strength + 1) % 3, false, true, 0.6f); Check(MathF.Abs(a.Factor - was) < 0.06f, "a jump"); }
+        var deaf = new SnowAmount(); deaf.Advance(0.1f, strength, false, false, 0); Near(deaf.Factor, high - 0.001f, high + 0.001f, "without music " + strength);
+    }
+});
+Test("amount: single flakes are small, calm and far apart", () =>
+{
+    var s = new SnowSim(new RectangleF(0, 0, 3840, 1080)); var w = new Wind(4); float fast = 0; int few = 99, many = 0, holes = 0, looks = 0;
+    for (int i = 0; i < 9000; i++)
+    {
+        w.Advance(0.033f, 0, false); s.Advance(0.033f, 0, SnowAmount.Least, w); if (i < 100 || i % 30 != 0) continue; var on = s.Flakes.Where(f => f.Alpha > 0).ToArray(); looks++;
+        few = Math.Min(few, on.Length); many = Math.Max(many, on.Length); fast = Math.Max(fast, on.Max(f => MathF.Abs(f.VX) + f.VY)); Check(on.All(f => f.Size < 3.5f), "a big one"); for (int q = 0; q < 4; q++) if (on.Count(f => f.X >= q * 960 && f.X < q * 960 + 960) < 2) holes++;
+    }
+    Console.WriteLine($"  {few}..{many} flakes on two monitors, fastest {fast:0} px/s, nearly empty halves of a monitor {100f * holes / looks / 4:0.0}%"); Near(few, 26, 34, "few"); Near(many, 26, 34, "many"); Check(fast < 110, "too fast to follow"); Check(holes < looks * 4 * 0.05f, "holes");
+});
+Test("settings: Auto needs music", () =>
+{
+    var p = Path.Combine(Path.GetTempPath(), $"snowfall-auto-{Environment.ProcessId}.json"); try { File.WriteAllText(p, "{\"Strength\":-1}"); Check(Settings.Load(p).Strength == SnowAmount.Auto, "lost"); File.WriteAllText(p, "{\"Strength\":-1,\"Music\":false}"); Check(Settings.Load(p).Strength == 0, "kept without music"); } finally { File.Delete(p); }
 });
 Test("updates: numbers from GitHub", () =>
 {

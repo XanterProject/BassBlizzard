@@ -13,6 +13,7 @@ public sealed class World
 {
     readonly object _lock = new();
     readonly StormMeter _meter = new();
+    readonly SnowAmount _amount = new();
     readonly Wind _wind = new();
     readonly SnowSim _snow;
     readonly SnowCaps _caps = new();
@@ -51,6 +52,9 @@ public sealed class World
     public bool WatchesInput { get { lock (_lock) return _freeze.BlocksInput; } }
     public bool Playing { get { lock (_lock) return _meter.Playing; } }
     public float Storm { get { lock (_lock) return _storm; } }
+    /// <summary>Snow between a few flakes and 1.8, and how warm it is in minutes of music.</summary>
+    public (float Factor, float Minutes) Amount { get { lock (_lock) return (_amount.Factor, _amount.Minutes); } }
+    internal void Warm(float minutes) { lock (_lock) _amount.Set(minutes); }
     public Stage Stage { get { lock (_lock) return _freeze.Stage; } }
     public void PushAudio(float rms, float bass, float dt) { lock (_lock) _meter.Push(rms, bass, dt); }
     public void AddEffort(float e) { lock (_lock) _freeze.AddEffort(e); }
@@ -68,6 +72,7 @@ public sealed class World
             _meter.Advance(dt);
             bool music = _s.Music;
             _storm = music ? _meter.Storm : Math.Max(0, _storm - dt / 3);
+            _amount.Advance(dt, _s.Strength, music, _meter.Playing, _storm);
             bool snow = _s.Enabled && _s.Snow;
             _snowFade = Math.Clamp(_snowFade + (snow ? dt : -dt) / 1.0f, 0, 1);
             bool peak = music && _s.Whiteout && _meter.PeakStarted;
@@ -81,9 +86,9 @@ public sealed class World
             if (mouse is { } m && _cursor is { } was && _snowFade > 0 && !_caps.Holding) _caps.Brush(was.X, was.Y, m.X, m.Y, dt, _s.Shovel);
             if (_wall.Any && mouse is { } n && _cursor is { } old && _snowFade > 0 && !_caps.Holding) _wall.Brush(old.X, old.Y, n.X, n.Y, dt); _cursor = mouse;
             if (mouse is { } hand) _caps.Carry(hand.X, hand.Y, dt, snow && _s.Drift && _s.Shovel && _freeze.Level <= 0);
-            _caps.Advance(dt, _storm, _s.StrengthFactor, _wind.At(_area.X + _area.Width / 2), snow && (_s.Caps || _s.Drift), _freeze.Level <= 0);
-            if (_wall.Any) _wall.Advance(dt, _storm, _s.StrengthFactor, _wind.At(_area.X + _area.Width / 2), snow && _s.Wallpaper, _caps);
-            if (_snowFade > 0) _snow.Advance(dt, _storm, _s.StrengthFactor, _wind, _s.Caps || _s.Drift ? _caps : null, _wall.Any && _s.Wallpaper ? _wall : null, snow && _s.Drift ? _caps.Breathing() : Breath.None);
+            _caps.Advance(dt, _storm, _amount.Factor, _wind.At(_area.X + _area.Width / 2), snow && (_s.Caps || _s.Drift), _freeze.Level <= 0);
+            if (_wall.Any) _wall.Advance(dt, _storm, _amount.Factor, _wind.At(_area.X + _area.Width / 2), snow && _s.Wallpaper, _caps);
+            if (_snowFade > 0) _snow.Advance(dt, _storm, _amount.Factor, _wind, _s.Caps || _s.Drift ? _caps : null, _wall.Any && _s.Wallpaper ? _wall : null, snow && _s.Drift ? _caps.Breathing() : Breath.None);
             for (int i = 0; i < _open.Length; i++) _open[i] = Math.Clamp(_open[i] + (_film[i] ? -dt / 0.7f : dt / 2.8f), 0, 1);
             if (_s.Enabled) _freeze.Advance(dt, Idle(), _s.Freeze, _film.Length > 0 && !_film.Contains(false), _s.FreezeScale);
             else if (_freeze.Stage != Stage.None || _freeze.Level > 0) _freeze.Thaw();

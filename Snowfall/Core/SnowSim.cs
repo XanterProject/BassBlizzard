@@ -34,6 +34,10 @@ public sealed class SnowSim
     }
 
     float R() => _rng.NextSingle();
+    static float Part(double v) => (float)(v - Math.Floor(v));
+
+    /// <summary>Where a flake comes in again. Few flakes keep their distance: all of them step on by the same golden part of the width.</summary>
+    float Again(float x, float x0, float w) => _wanted < 250 * _density ? x0 + Part((x - x0) / w + 0.61803) * w : x0 + R() * w;
 
     Flake Make(int i)
     {
@@ -42,9 +46,9 @@ public sealed class SnowSim
         if (pick < 0.62f) { z = 0.25f + 0.2f * R(); size = 1.6f + 1.8f * R(); }
         else if (pick < 0.955f) { z = 0.5f + 0.25f * R(); size = 3.4f + 4.2f * R(); }
         else { z = 0.85f + 0.4f * R(); size = 9 + 13 * R() * R(); }
-        return new Flake
+        return new Flake // the first ones are spread evenly
         {
-            X = _area.X + R() * _area.Width, Y = _area.Y + R() * _area.Height, Z = z, Size = size,
+            X = _area.X + (i < 400 ? Part(0.5 + i * 0.754878) : R()) * _area.Width, Y = _area.Y + (i < 400 ? Part(0.5 + i * 0.569840) : R()) * _area.Height, Z = z, Size = size,
             Rot = R() * 6.28f, Spin = (R() - 0.5f) * 1.6f, Phase = R() * 6.28f, Shape = _rng.Next(4), Alpha = 0
         };
     }
@@ -54,7 +58,10 @@ public sealed class SnowSim
         if (breath == default) breath = Breath.None; bool inhales = breath.Time is > SnowCaps.Inhale and < SnowCaps.Blow, blows = breath.Time is >= SnowCaps.Blow and < SnowCaps.Leave;
         dt = Math.Clamp(dt, 0, 0.1f);
         _time += dt;
-        _wanted = Math.Min(Max, (1150 + 6200 * MathF.Pow(storm, 1.3f)) * strength * _density);
+        // Little snow means small flakes only; then the middle ones join in, the big ones last.
+        float middle = Math.Clamp((strength - 0.12f) / 0.33f, 0, 1), big = Math.Clamp((strength - 0.45f) / 0.55f, 0, 1);
+        _wanted = Math.Min(Max, (1150 + 6200 * MathF.Pow(storm, 1.3f)) * strength * _density / (0.62f + 0.335f * middle + 0.045f * big));
+        float still = Math.Clamp(0.4f + strength * 1.4f + storm * 4, 0, 1); // single flakes sink calmly
         float w = _area.Width + 2 * Margin, h = _area.Height + 2 * Margin, x0 = _area.X - Margin, y0 = _area.Y - Margin;
         float ease = 1 - MathF.Exp(-dt * 3.5f);
 
@@ -66,7 +73,7 @@ public sealed class SnowSim
         for (int i = 0; i < Max; i++)
         {
             ref var f = ref Flakes[i];
-            f.Fade = Math.Clamp(f.Fade + (i < _wanted ? dt / 0.8f : -dt / 1.5f), 0, 1);
+            f.Fade = Math.Clamp(f.Fade + (i < _wanted && (f.Z < 0.5f || Part(i * 0.7548777) < (f.Z < 0.8f ? middle : big)) ? dt / 0.8f : -dt / 1.5f), 0, 1);
             f.Alpha = f.Fade;
             if (f.Eaten)
             {
@@ -77,7 +84,7 @@ public sealed class SnowSim
             if (f.Fade <= 0) continue;
             if (inhales) { if (Swallow(ref f, breath, dt)) { if (f.Eaten) f.Alpha = 0; continue; } } else if (f.Pull > 0) f.Pull = Math.Max(0, f.Pull - dt * 4);
             float g = Math.Clamp((f.X - x0) / w, 0, 1) * Cells; int c = Math.Min((int)g, Cells - 1);
-            float air = grid[c] + (grid[c + 1] - grid[c]) * (g - c);
+            float air = (grid[c] + (grid[c + 1] - grid[c]) * (g - c)) * still;
             float swirl = MathF.Sin(f.X * 0.006f + t1 + f.Phase) * MathF.Cos(f.Y * 0.008f - t2);
             float flutter = MathF.Sin(day * MathF.Round((1.1f + f.Z) * 100) / 100 + f.Phase);
             float tx = f.Z * (air + swirl * (22 + 230 * storm) + flutter * 16);
@@ -92,10 +99,10 @@ public sealed class SnowSim
             f.VX += (tx - f.VX) * follow; f.VY += (ty - f.VY) * follow;
             float was = f.Y; f.X += f.VX * dt; f.Y += f.VY * dt; f.Rot += f.Spin * dt * (1 + 3 * storm);
             // A third of the flakes fly in the plane of the windows; the rest pass in front of them.
-            if (caps != null && i % 3 == 0 && f.Size < 8 && caps.Catch(f.X, was, f.Y, f.Size)) { f.Y = y0; f.X = x0 + R() * w; f.Fade = 0; continue; }
-            if (wall != null && i % 6 == 0 && f.Size < 8 && wall.Catch(f.X, was, f.Y, f.Size)) { f.Y = y0; f.X = x0 + R() * w; f.Fade = 0; continue; }
+            if (caps != null && i % 3 == 0 && f.Size < 8 && caps.Catch(f.X, was, f.Y, f.Size)) { f.Y = y0; f.X = Again(f.X, x0, w); f.Fade = 0; continue; }
+            if (wall != null && i % 6 == 0 && f.Size < 8 && wall.Catch(f.X, was, f.Y, f.Size)) { f.Y = y0; f.X = Again(f.X, x0, w); f.Fade = 0; continue; }
             if (blows && MathF.Abs(f.VX) > 500 && (f.X > x0 + w || f.X < x0)) { f.X = x0 + R() * w; f.Y = y0 + R() * h; f.VX = f.VY = f.Fade = 0; continue; } // blown off the desktop: a calm one appears instead of a fast one behind his back
-            if (f.Y > y0 + h) { f.Y -= h; f.X = x0 + R() * w; }
+            if (f.Y > y0 + h) { f.Y -= h; f.X = Again(f.X, x0, w); }
             else if (f.Y < y0) f.Y += h;
             if (f.X > x0 + w) { f.X -= w; f.Y = y0 + R() * h; }
             else if (f.X < x0) { f.X += w; f.Y = y0 + R() * h; }

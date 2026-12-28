@@ -8,7 +8,7 @@ using Format = Vortice.DXGI.Format;
 namespace Snowfall.Render;
 
 /// <summary>Debug: --shot out.png storm whiteout level crack shatter capSeconds swipe windSeconds secondMonitor pushSeconds bassSeconds bassHertz. Renders over a fake desktop.
-/// Snow on a wallpaper with a shape map: add wall:picture.png and, if wanted, grow:seconds window:l,t,r,b icon:x,y (its cell) wipe:x0,y0,x1,y1 (a fast sweep) after:seconds bar:1 (taskbar). clear:0.5 makes the falling flakes fainter. plain:1 draws the ice without a picture of the desktop, as over a film.</summary>
+/// Snow on a wallpaper with a shape map: add wall:picture.png and, if wanted, grow:seconds window:l,t,r,b icon:x,y (its cell) wipe:x0,y0,x1,y1 (a fast sweep) after:seconds bar:1 (taskbar). flakes:0.026 is the amount of snow, 1 is usual. clear:0.5 makes the falling flakes fainter. plain:1 draws the ice without a picture of the desktop, as over a film.</summary>
 static class Shot
 {
     public static unsafe void Run(string[] a)
@@ -19,7 +19,7 @@ static class Shot
         using var bg = wallFile == null ? Backdrop(w, h) : Wallpaper(wallFile, w, h, extra.Where(e => e.Name == "window").Select(e => Numbers(e.Value)), extra.Where(e => e.Name == "icon").Select(e => Numbers(e.Value)), One("bar", 0) > 0); var data = bg.LockBits(new(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb); var desk = new byte[w * h * 4]; Marshal.Copy(data.Scan0, desk, 0, desk.Length); bg.UnlockBits(data);
         using var dev = Gpu.Create(out var ctx); using var p = new Painter(dev, ctx, w, h, new(0, 0));
         var area = new RectangleF(0, 0, 3840, h); var sim = new SnowSim(area); var wind = new Wind(5); float shift = 0;
-        for (int i = 0; i < 900; i++) { wind.Advance(1 / 60f, V(2), i == 780); sim.Advance(1 / 60f, V(2), 1, wind); shift += wind.At(1920) / 60; }
+        for (int i = 0; i < 900; i++) { wind.Advance(1 / 60f, V(2), i == 780); sim.Advance(1 / 60f, V(2), One("flakes", 1), wind); shift += wind.At(1920) / 60; }
         var buf = new FlakeInstance[SnowSim.Max];
         var f = new Frame { Storm = V(2), Fog = V(2), Whiteout = V(3), Level = V(4), Crack = V(5), Shatter = V(6), Snow = 1, FogShift = shift / 700, FogTime = 3, Stage = V(6) > 0 ? Stage.Breaking : V(4) >= 1 ? Stage.Ice : Stage.None };
         var caps = new SnowCaps(3); var boxes = new[] { new WindowBox(3, 620, 200, 1240, 520, true), new WindowBox(1, 60, 60, 920, 960, true), new WindowBox(2, 1000, 60, 1860, 960, true), new WindowBox(9, 0, h - 40, w, h, true, V(9) + V(11) + V(12) > 0 ? h * 0.2f : 0), new WindowBox(8, V(10) > 0 ? -w : w, h - 40, V(10) > 0 ? 0 : 2 * w, h, true, V(9) + V(11) + V(12) > 0 && V(10) >= 0 ? h * 0.2f : 0) };

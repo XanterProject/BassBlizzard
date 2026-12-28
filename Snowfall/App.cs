@@ -93,7 +93,7 @@ sealed class App : ApplicationContext
         if (_s.Enabled) foreach (var r in _screens) r.Window.KeepOnTop();
         if (_stats && now - _statAt > 2000)
         {
-            Log.Write($"fps {string.Join("/", _screens.Select((r, i) => { int d = r.Frames - _statFrames[i]; _statFrames[i] = r.Frames; return (d * 1000.0 / (now - _statAt)).ToString("0"); }))} paint/present ms {string.Join(" ", _screens.Select(r => $"{r.PaintMs:0.0}/{r.PresentMs:0}"))} storm {_world.Storm:0.00} playing {_world.Playing} cpu {System.Diagnostics.Process.GetCurrentProcess().TotalProcessorTime.TotalSeconds:0.0}s"); _statAt = now;
+            Log.Write($"fps {string.Join("/", _screens.Select((r, i) => { int d = r.Frames - _statFrames[i]; _statFrames[i] = r.Frames; return (d * 1000.0 / (now - _statAt)).ToString("0"); }))} paint/present ms {string.Join(" ", _screens.Select(r => $"{r.PaintMs:0.0}/{r.PresentMs:0}"))} storm {_world.Storm:0.00} snow {_world.Amount.Factor:0.00} playing {_world.Playing} cpu {System.Diagnostics.Process.GetCurrentProcess().TotalProcessorTime.TotalSeconds:0.0}s"); _statAt = now;
         }
     }
 
@@ -101,7 +101,7 @@ sealed class App : ApplicationContext
     void Changed() { if (!_s.Save(_path)) Log.Write("Settings not saved"); Refresh(); }
     void Refresh() { foreach (var a in _refresh) a(); _tray.Icon = _s.Enabled ? _on : _off; _tray.Text = _s.Enabled ? "Снегопад" : "Снегопад (выключен)"; }
     void Toggle() { _s.Enabled = !_s.Enabled; if (!_s.Enabled) _world.Thaw(); Changed(); }
-    void Strength(int by) { _s.Strength = Math.Clamp(_s.Strength + by, 0, 2); Changed(); }
+    void Strength(int by) { _s.Strength += by; _s.Fit(); Changed(); }
     void Freeze() { if (!_s.Enabled) { _s.Enabled = true; Changed(); } _world.FreezeNow(); }
 
     internal ContextMenuStrip TrayMenu => _tray.ContextMenuStrip!;
@@ -117,16 +117,16 @@ sealed class App : ApplicationContext
         Keep(m);
         void Flag(string text, Func<bool> get, Action<bool> set, Action? after = null, Func<bool>? needs = null, bool always = false)
         { var i = new ToolStripMenuItem(text); i.Click += (_, _) => { set(!get()); after?.Invoke(); Changed(); }; _refresh.Add(() => { i.Checked = get(); i.Enabled = always || _s.Enabled && (needs?.Invoke() ?? true); }); i.MouseDown += (_, _) => stay = true; into.Add(i); }
-        void Choice(string text, string[] names, Func<int> get, Action<int> set)
+        void Choice(string text, string[] names, Func<int> get, Action<int> set, Func<int, bool>? can = null)
         {
             var top = new ToolStripMenuItem(text); m.Items.Add(top);
-            for (int k = 0; k < names.Length; k++) { int v = k; var i = new ToolStripMenuItem(names[k]); i.MouseDown += (_, _) => stay = false; i.Click += (_, _) => { set(v); Changed(); }; top.DropDownItems.Add(i); _refresh.Add(() => i.Checked = get() == v); }
+            for (int k = 0; k < names.Length; k++) { int v = k; var i = new ToolStripMenuItem(names[k]); i.MouseDown += (_, _) => stay = false; i.Click += (_, _) => { set(v); Changed(); }; top.DropDownItems.Add(i); _refresh.Add(() => { i.Checked = get() == v; i.Enabled = can?.Invoke(v) ?? true; }); }
         }
         void Act(string text, string keys, Action a) { var i = new ToolStripMenuItem(text) { ShortcutKeyDisplayString = keys }; i.MouseDown += (_, _) => stay = false; i.Click += (_, _) => a(); m.Items.Add(i); }
         var all = new ToolStripMenuItem("Всё включено") { ShortcutKeyDisplayString = "Ctrl+Alt+S" }; all.MouseDown += (_, _) => stay = false; all.Click += (_, _) => Toggle(); _refresh.Add(() => all.Checked = _s.Enabled); m.Items.Add(all); m.Items.Add(new ToolStripSeparator());
         Group("Музыка", () =>
         {
-            Flag("Буря под музыку", () => _s.Music, v => _s.Music = v); bool Music() => _s.Music;
+            Flag("Буря под музыку", () => _s.Music, v => { _s.Music = v; _s.Fit(); }); bool Music() => _s.Music;
             Flag("Белая мгла на громких местах", () => _s.Whiteout, v => _s.Whiteout = v, needs: Music); Flag("Снег подпрыгивает от баса", () => _s.Shake, v => _s.Shake = v, needs: Music);
         });
         Group("Эффекты", () =>
@@ -142,7 +142,7 @@ sealed class App : ApplicationContext
         });
         Flag("Лопатка", () => _s.Shovel, v => _s.Shovel = v, needs: () => _s.Snow && _s.Drift);
         m.Items.Add(new ToolStripSeparator());
-        Choice("Сколько снега", ["Слабо", "Средне", "Сильно"], () => _s.Strength, v => _s.Strength = v);
+        Choice("Сколько снега", ["Авто", "Слабо", "Средне", "Сильно"], () => _s.Strength + 1, v => _s.Strength = v - 1, v => v > 0 || _s.Music);
         Choice("Прозрачность снежинок", ["Обычные", "Полупрозрачные", "Едва заметные"], () => _s.FlakeFade, v => _s.FlakeFade = v);
         Choice("Когда замерзает экран", ["Быстро (30 с, 1 и 2 мин)", "Обычно (1, 2 и 4 мин)", "Долго (3, 6 и 12 мин)"], () => _s.FreezeSpeed, v => _s.FreezeSpeed = v);
         var sound = new ToolStripMenuItem("Аудиоустройство"); m.Items.Add(sound); _refresh.Add(() => sound.Enabled = _s.Enabled && _s.Music); sound.DropDownItems.Add("…"); sound.DropDownOpening += (_, _) => FillSound(sound);
