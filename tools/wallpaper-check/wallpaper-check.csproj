@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <!-- the program's own reader, not a copy -->
+  <ItemGroup><Compile Include="../../Snowfall/Core/ShapeMap.cs;../../Snowfall/Core/WallScene.cs" /></ItemGroup>
+</Project>

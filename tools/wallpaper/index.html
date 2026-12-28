@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src 'self' blob: data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Снег на любые обои</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%23d63f2f'/%3E%3Cpath d='M2 11q3-5 6-2t6-2v7H2z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="empty">
+<main id="stage">
+  <canvas id="view" aria-label="Обои с поверхностями для снега"></canvas>
+  <p id="hint" role="status"></p>
+  <div id="zoomer"><button id="fit" type="button">Показать целиком</button></div>
+</main>
+
+<section id="start">
+  <h1>Снег на любые обои</h1>
+  <p>Отметь на картинке крыши, полки и ветки, и «Снегопад» (BassBlizzard) будет укладывать на них снег.</p>
+  <div class="row"><button id="open" class="main" type="button">Выбрать картинку</button><button id="sample" type="button">Попробовать на примере</button></div>
+  <p class="quiet">Или просто перетащи файл сюда: JPG, PNG, WebP. Картинка никуда не отправляется, всё происходит в твоём браузере.</p>
+</section>
+
+<aside id="panel">
+  <section>
+    <h2>Монитор</h2>
+    <label for="size">Разрешение, для которого готовим обои</label>
+    <select id="size"></select>
+    <div id="own" class="row" hidden><input id="wide" type="number" min="320" max="7680" aria-label="Ширина"><span>×</span><input id="high" type="number" min="240" max="4320" aria-label="Высота"></div>
+    <p id="screen" class="quiet"></p>
+    <label for="zoom">Масштаб картинки в кадре</label>
+    <input id="zoom" type="range" min="0" max="100" value="0">
+    <p id="soft" class="note" hidden></p>
+  </section>
+  <section>
+    <h2>Поверхности</h2>
+    <button id="find" class="main" type="button">Найти поверхности</button>
+    <div class="ends"><span>только явные</span><input id="more" type="range" min="1" max="5" value="3" aria-label="Сколько поверхностей искать"><span>побольше</span></div>
+    <p id="found" class="note" role="status" hidden></p>
+    <div id="tools" role="radiogroup" aria-label="Инструмент">
+      <button type="button" data-tool="pen" title="B">Карандаш</button><button type="button" data-tool="line" title="L">Прямая</button><button type="button" data-tool="erase" title="E">Ластик</button><button type="button" data-tool="move" title="V">Двигать кадр</button>
+    </div>
+    <label class="check"><input id="stick" type="checkbox" checked>Линия прилипает к контуру</label>
+    <label class="slide" for="rubber">Ластик<input id="rubber" type="range" min="8" max="120" value="28"></label>
+    <div class="row"><button id="undo" type="button" title="Ctrl+Z">Отменить</button><button id="redo" type="button" title="Ctrl+Y">Вернуть</button><button id="clear" type="button">Стереть всё</button></div>
+  </section>
+  <section>
+    <h2>Показать</h2>
+    <div class="row"><label class="check"><input id="lines" type="checkbox" checked>Линии</label><label class="check"><input id="snow" type="checkbox">Снег</label></div>
+    <p id="count" class="quiet"></p>
+  </section>
+  <section>
+    <button id="save" class="main big" type="button">Скачать обои</button>
+    <p id="saved" class="note" role="status" hidden></p>
+    <details id="how">
+      <summary>Как поставить на рабочий стол</summary>
+      <ol>
+        <li>Положи файл туда, где он останется: программа читает его с диска.</li>
+        <li>Параметры → Персонализация → Фон → «Обзор», выбери файл.</li>
+        <li>Мониторов несколько? Щёлкни по миниатюре правой кнопкой и выбери нужный. Каждому монитору своя картинка его размера.</li>
+        <li>Положение любое, кроме «Расширение»: растянутую на все мониторы картинку программа не использует.</li>
+      </ol>
+      <p>В меню снежинки должен быть включён «Снег на обоях». Он растёт постепенно, дай ему пару минут.</p>
+      <p>Не пересохраняй файл в редакторе и не пересылай через мессенджер как фото: карта поверхностей может потеряться.</p>
+    </details>
+    <button id="other" type="button">Другая картинка</button>
+    <p class="quiet">Картинка не покидает компьютер.</p>
+  </section>
+</aside>
+<div id="drop" hidden>Отпускай, поймаю</div>
+<input id="file" type="file" accept="image/*" hidden>
+<script src="map.js"></script>
+<script src="detect.js"></script>
+<script src="snow.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

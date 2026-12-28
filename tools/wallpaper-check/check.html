@@ -1,0 +1,38 @@
+<!doctype html><meta charset="utf-8"><title>check</title>
+<!-- Makes wallpapers with the code of the page and sends them to Program.cs. Opened by it in a browser without a window. -->
+<script src="map.js"></script><script src="detect.js"></script><script src="snow.js"></script>
+<script>
+"use strict";
+const plain = (w, h) => { const c = document.createElement("canvas"); c.width = w; c.height = h; const g = c.getContext("2d"); g.fillStyle = "#468"; g.fillRect(0, 0, w, h); return c; };
+const fnv = b => { let h = 2166136261; for (const v of b) h = Math.imul(h ^ v, 16777619); return h >>> 0; };
+const pixels = i => { const c = plain(i.width, i.height), g = c.getContext("2d"); g.drawImage(i, 0, 0); return g.getImageData(0, 0, i.width, i.height).data; };
+async function send(name, c, map, extra = {}) {
+  const file = new Blob(ShapeMap.insert(await ShapeMap.png(c), await ShapeMap.encode(map.ids, map.w, map.h, map.kinds)), { type: "image/png" });
+  const back = await ShapeMap.read(new Uint8Array(await file.arrayBuffer())), same = !!back && fnv(back.ids) === fnv(map.ids) && fnv(pixels(await createImageBitmap(file))) === fnv(pixels(c)); // the picture must not change either
+  await fetch("/file/" + name, { method: "POST", body: file });
+  await fetch("/case", { method: "POST", body: JSON.stringify({ name, w: map.w, h: map.h, kinds: map.kinds, hash: fnv(map.ids), same, ledges: ShapeMap.scene(map).map(l => ({ id: l.id, cols: l.cols.map(q => [q.x, q.top, q.bottom, q.most, q.sag]) })), ...extra }) });
+}
+const lines = (name, l, w = 800, h = 600, extra) => send(name, plain(w, h), ShapeMap.fromLines(l, w, h), extra);
+async function maps() {
+  await lines("empty", []);
+  await lines("one", [[[50, 100], [400, 100]]], 800, 600, { tops: [[50, 399, 100]] });
+  // crossing, close together, out of the picture, drawn to the left, there and back
+  await lines("overlap", [[[50, 100], [700, 300]], [[60, 300], [690, 110]], [[100, 400], [500, 400]], [[100, 409], [500, 409]], [[-50, 500], [900, 520]], [[600, 450], [300, 450]], [[20, 560], [200, 560], [40, 580]]], 800, 600, { tops: [[100, 499, 400], [100, 499, 409], [300, 599, 450]] });
+  await lines("rows", Array.from({ length: 20 }, (_, i) => [[30, 40 + i * 25], [700, 50 + i * 25]]));
+  await lines("many", Array.from({ length: 300 }, (_, i) => [[10 + i % 10 * 78, 20 + (i / 10 | 0) * 19], [70 + i % 10 * 78, 20 + (i / 10 | 0) * 19]]));
+  const ru = ShapeMap.fromLines([[[50, 100], [400, 100]]], 800, 600); ru.kinds = ["крыша ❄"]; await send("letters", plain(800, 600), ru);
+}
+async function pictures() {
+  for (const [w, h] of [[1920, 1080], [2560, 1440], [3840, 2160]]) { const c = Snow.village(w, h), found = Contours.find(Contours.analyse(c)).lines; await send("village" + h, c, ShapeMap.fromLines(found, w, h), { least: 15 }); }
+  // no edges in noise: grass must not turn into mush
+  { const c = plain(1920, 1080), g = c.getContext("2d"); let s = 3; const R = () => (s = s * 16807 % 2147483647) / 2147483647; g.lineWidth = 3; for (let i = 0; i < 26000; i++) { const x = R() * 1920, y = R() * 1140; g.strokeStyle = `hsl(${80 + R() * 40} 50% ${15 + R() * 45}%)`; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + 6, y - 30, x - 22 + R() * 44, y - 40 - R() * 30); g.stroke(); }
+    const f = Contours.find(Contours.analyse(c)); await send("grass", c, ShapeMap.fromLines(f.lines, 1920, 1080), { busy: f.busy, most: 3 }); }
+}
+const part = location.search.slice(1);
+(async () => {
+  try {
+    if (part !== "pictures") await maps(); if (part !== "maps") await pictures();
+    await fetch("/done", { method: "POST", body: "" });
+  } catch (e) { await fetch("/done", { method: "POST", body: String(e.stack || e) }); }
+})();
+</script>
