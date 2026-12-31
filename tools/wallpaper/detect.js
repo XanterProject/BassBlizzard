@@ -196,7 +196,9 @@ const Contours = (() => {
       cost = now;
     }
     const y = new Array(n); for (let i = n - 1, s = R; i >= 0; i--) { y[i] = own[i] + s - R + 0.5; s = prev[i * S + s]; }
-    const l = soft(y, 1).map((t, i) => [(x0 + i + 0.5) / a.k, t / a.k]).filter(([x]) => x > p[u] && x < q[u]).map(([x, t]) => turn ? [t, x] : [x, t]), res = simple([p, ...l, q], 0.4); return back ? res.reverse() : res;
+    const l = soft(y, 1).map((t, i) => [(x0 + i + 0.5) / a.k, t / a.k]).filter(([x]) => x > p[u] && x < q[u]).map(([x, t]) => turn ? [t, x] : [x, t]);
+    // a long arc turns away from the axis near its ends; there the way is pulled onto the edge sideways
+    let res = simple([p, ...l, q], 0.4); if (n > 24) { const near = 12 / a.k, t = hug(a, res, 7 / a.k, 1.2, 0).filter(z => Math.hypot(z[0] - p[0], z[1] - p[1]) > near / 3 && Math.hypot(z[0] - q[0], z[1] - q[1]) > near / 3); res = [p, ...t, q]; } return back ? res.reverse() : res;
   }
 
   /** The point moved onto an edge of any direction within `reach` pixels, if there is one. */
