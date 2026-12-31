@@ -35,11 +35,11 @@ const ShapeMap = (() => {
     return new Uint8Array(await new Blob([new Uint8Array(SIGNATURE), chunkOf("IHDR", head), chunkOf("IDAT", await deflate(raw)), chunkOf("IEND", new Uint8Array(0))]).arrayBuffer());
   }
 
-  async function encode(ids, w, h, kinds) {
+  async function encode(ids, w, h, kinds, bowls = []) {
     if (ids.length !== w * h) throw new Error("the map has another size than the picture");
     if (kinds.length > 255) throw new Error("too many shapes");
     for (const v of ids) if (v > kinds.length) throw new Error("a pixel names an unknown shape");
-    const head = new TextEncoder().encode(JSON.stringify({ width: w, height: h, shapes: kinds.map(kind => ({ kind })), generator: "BassBlizzard wallpaper page" }));
+    const head = new TextEncoder().encode(JSON.stringify({ width: w, height: h, shapes: kinds.map(kind => ({ kind })), generator: "BassBlizzard wallpaper page", ...(bowls.length ? { bowls } : {}) })); if (head.length > 1 << 20) throw new Error("the outlines have too many points");
     const packed = await deflate(ids);
     const res = new Uint8Array(5 + head.length + packed.length); res[0] = 1; put32(res, 1, head.length); res.set(head, 5); res.set(packed, 5 + head.length); return res;
   }
@@ -74,7 +74,7 @@ const ShapeMap = (() => {
         const ids = new Uint8Array(w * h), from = new Blob([b.subarray(5 + n)]).stream().pipeThrough(new DecompressionStream("deflate")).getReader(); let at = 0;
         for (let r; !(r = await from.read()).done; at += r.value.length) { if (at + r.value.length > ids.length) return null; ids.set(r.value, at); }
         if (at !== ids.length || ids.some(v => v > head.shapes.length)) return null;
-        return { w, h, ids, kinds: head.shapes.map(s => s && typeof s.kind === "string" ? s.kind : "") };
+        return { w, h, ids, kinds: head.shapes.map(s => s && typeof s.kind === "string" ? s.kind : ""), bowls: Bowls.clean(head.bowls, head.shapes.length) };
       }
     } catch { /* damaged: the same as none */ }
     return null;
@@ -196,7 +196,7 @@ const ShapeMap = (() => {
   }
 
   // ---------- map -> snow, as in WallScene.cs ----------
-  const STEP = 3, TALLEST = 30, REACH = 4, SHORTEST = 36, OVERHEAD = 60, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const STEP = 3, TALLEST = 30, REACH = 4, SHORTEST = 36, OVERHEAD = 60, HOLLOW = 40, LEAK = -2, f32 = Math.fround, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
   function trace({ ids, w, h }) {
     const edges = Array.from({ length: w }, () => []); for (let y = 1, i = w; y < h; y++) for (let x = 0; x < w; x++, i++) if (ids[i - w] < ids[i]) edges[x].push(y);
@@ -226,13 +226,43 @@ const ShapeMap = (() => {
     return wall >= 11 ? 0 : Math.min(ids[y * w + x] > l.id ? 18 : 40, l.y.length / 2);
   }
 
-  /** One ledge with its snow: columns {x, top, bottom, most, sag}, or null if it stays bare. */
-  function lay(map, l) {
+  /** The first pixel of the shape below a place; -1 if a shape in front hides it, LEAK if there is none down to the bottom. */
+  function floor({ ids, w, h }, x, y, bottom, id) { let hidden = false; for (; y <= Math.min(bottom + 2, h - 1); y++) { const v = ids[y * w + x]; if (v === id) return y; hidden = v > id; } return hidden ? -1 : LEAK; }
+  /** Free height over a pixel up to the next part of the same shape. */
+  function free({ ids, w }, x, y, id) { let k = 1; while (y - k >= 0 && ids[(y - k) * w + x] !== id) k++; return y - k < 0 ? 9999 : k - 1; }
+  /** The finished snow of a hollow: level at the walls, a low uneven mound between them. */
+  function surface(p, x) { const u = (2 * x - p.l - p.r) / (p.r - p.l), hill = Math.max(0, 1 - u * u); return p.level - hill * (Math.min(26, (p.r - p.l) * 0.07) + 1.6 * Math.sin(x * 0.045 + p.id) + Math.sin(x * 0.11 + p.id * 2)); }
+
+  /** Hollows over a ledge that its own shape closes on the left, on the right and below. Snow fills about half of their depth. */
+  function hollows(map, l, marked, count) {
+    const { ids, w, h } = map, n = l.y.length, found = [], lows = [];
+    for (let i = 0; i < n; i++) { let low = true; for (let k = Math.max(0, i - 10); low && k <= Math.min(n - 1, i + 10); k++) low = l.y[k] < l.y[i] || l.y[k] === l.y[i] && k >= i; if (low) lows.push(i); }
+    for (const i of lows.sort((a, b) => l.y[b] - l.y[a])) {
+      const at = l.x + i, bottom = l.y[i], rows = []; let a = at, b = at; if (found.some(p => at > p.l && at < p.r) || marked && marked[(bottom - 1) * w + at] > l.id) continue;
+      for (let y = bottom - 1; y >= 0; y--) { // upwards, from wall to wall, as long as there are both
+        const o = y * w;
+        if (ids[o + a] === l.id) while (a < b && ids[o + a] === l.id) a++; else while (a > 0 && ids[o + a - 1] !== l.id) a--;
+        if (ids[o + b] === l.id) while (b > a && ids[o + b] === l.id) b--; else while (b < w - 1 && ids[o + b + 1] !== l.id) b++;
+        if (a === 0 || b === w - 1 || a >= b && ids[o + a] === l.id) break; rows.push([a - 1, b + 1]);
+      }
+      if (rows.length < HOLLOW) continue;
+      for (const part of [0.46, 0.32, 0.2]) { // f32: the program reckons this with short numbers
+        const up = Math.trunc(Math.min(f32(rows.length * f32(part)), f32(h * f32(0.4)))), [L, R] = rows[up - 1], level = bottom - up; if (R - L < SHORTEST || R - L > f32(w * f32(0.6)) || rows.length < f32((R - L) * f32(0.12))) continue;
+        let tight = true; for (let x = L + 1; tight && x < R; x++) tight = floor(map, x, level, bottom, l.id) !== LEAK; if (!tight) continue;
+        found.push({ id: count.n++, l: L, r: R, level, bottom, cup: L < l.x && R >= l.x + n }); break;
+      }
+    }
+    return found;
+  }
+
+  /** One ledge with its snow: columns {x, top, bottom, most, sag}, or null if it stays bare. marked: bowls marked by hand, count: numbers the hollows. */
+  function lay(map, l, marked, count) {
     const { ids, w, h } = map, n = l.y.length, body = [], room = [];
     for (let i = 0; i < n; i++) {
       const x = l.x + i, y = l.y[i]; let k = 1; while (k < 16 && y + k < h && ids[(y + k) * w + x] === l.id) k++; body.push(y + k >= h ? 16 : k);
       k = 1; while (k < OVERHEAD && y - k >= 0 && ids[(y - k) * w + x] !== l.id) k++; room.push(k === OVERHEAD || y - k < 0 ? TALLEST : (k - 1) * 0.55);
     }
+    if (marked) for (let i = 0; i < n; i++) if (marked[(l.y[i] - 1) * w + l.x + i] > l.id) room[i] = 0;
     const thick = body.slice().sort((a, b) => a - b)[n >> 1]; if (n < SHORTEST + (thick < 14 ? 28 : 0)) return null;
     const line = smooth(l.y, 8), seed = l.x * 31 + l.y[0] * 17 + l.id >>> 0, left = end(map, l, 0, -1), right = end(map, l, n - 1, 1); let deep = [];
     for (let i = 0; i < n; i++) {
@@ -240,16 +270,34 @@ const ShapeMap = (() => {
       const bumps = 0.80 + 0.12 * Math.sin(x * 0.021 + seed) + 0.08 * Math.sin(x * 0.053 + seed * 2.3);
       deep.push(Math.min(Math.min(TALLEST, 5 + n * 0.12) * bumps * clamp(1.25 - slope * 0.95, 0, 1) * Math.min(round(i, left), round(n - 1 - i, right)) * clamp((body[i] - 1) / 6, 0, 1), room[i]));
     }
-    deep = smooth(smooth(deep, 5), 5); if (deep.reduce((a, b) => Math.max(a, b), 0) < 2) return null; const cols = [];
-    const column = (i, x) => cols.push({ x, top: line[i], bottom: Math.max(l.y[Math.max(0, i - 1)], l.y[i], l.y[Math.min(n - 1, i + 1)]), most: deep[i] < 0.05 ? 0 : Math.min(deep[i], room[i]), sag: Math.min(4, body[i] * 0.5) });
-    if (left === 0) column(0, l.x - 2); column(0, l.x);
+    deep = smooth(smooth(deep, 5), 5); const pools = hollows(map, l, marked, count), cup = pools.some(p => p.cup), cols = []; if (deep.reduce((a, b) => Math.max(a, b), 0) < 2 && !pools.length) return null;
+    const column = (i, x) => {
+      let most = cup || deep[i] < 0.05 ? 0 : Math.min(deep[i], room[i]); for (const p of pools) if (x > p.l && x < p.r) most = Math.max(most, Math.min(line[i] - surface(p, x), free(map, l.x + i, l.y[i], l.id)));
+      cols.push({ x, top: line[i], bottom: Math.max(l.y[Math.max(0, i - 1)], l.y[i], l.y[Math.min(n - 1, i + 1)]), most, sag: Math.min(4, body[i] * 0.5) });
+    };
+    const wall = (i, way) => { // a hollow gets wider above the ends of the ledge, where its walls are too steep for one
+      const res = []; let x = l.x + i, near = l.y[i];
+      for (const p of pools) {
+        if (x <= p.l || x >= p.r || surface(p, x) >= near) continue;
+        for (x += way; x > p.l && x < p.r; x += way) { const y = floor(map, x, p.level, p.bottom, l.id); if (y < 0 || y > near + 2) break; res.push({ x: x + 0.5, top: y, bottom: near, most: Math.max(0, Math.min(y - surface(p, x), free(map, x, y, l.id))), sag: 2 }); near = y; }
+        if (res.length) res.push({ ...res.at(-1), x: res.at(-1).x + way * 1.5 }); break;
+      }
+      return res;
+    };
+    const before = wall(0, -1).reverse(), after = wall(n - 1, 1); cols.push(...before); if (left === 0 && !before.length) column(0, l.x - 2); column(0, l.x);
     for (let x = (Math.floor(l.x / STEP) + 1) * STEP + 1; x < l.x + n - 1; x += STEP) column(x - l.x, x + 0.5);
-    column(n - 1, l.x + n); if (right === 0) column(n - 1, l.x + n + 2);
+    column(n - 1, l.x + n); if (right === 0 && !after.length) column(n - 1, l.x + n + 2); cols.push(...after);
     return { id: l.id, cols };
   }
 
-  /** All ledges that carry snow, back to front. */
-  const scene = map => trace(map).filter(l => l.y.length >= SHORTEST).sort((a, b) => a.id - b.id).map(l => lay(map, l)).filter(Boolean);
+  /** All snow, back to front: on ledges, in hollows and in map.bowls, the bowls marked by hand (see bowls.js). */
+  function scene(map) {
+    const { w, h } = map, res = [], count = { n: 0 }, bowls = (map.bowls ?? []).map(b => ({ b, inside: Bowls.mask(b, w, h) })).sort((p, q) => p.b.id - q.b.id); let marked = null, done = 0;
+    if (bowls.length) { marked = new Uint16Array(w * h); for (const { b, inside } of bowls) for (let i = 0; i < marked.length; i++) if (inside[i]) marked[i] = b.id + 1; }
+    const pour = below => { for (; done < bowls.length && bowls[done].b.id < below; done++) for (const p of Bowls.parts(bowls[done].b, w, h, bowls[done].inside)) { count.n++; res.push(p); } };
+    for (const l of trace(map).filter(l => l.y.length >= SHORTEST).sort((a, b) => a.id - b.id)) { pour(l.id); const s = lay(map, l, marked, count); if (s) res.push(s); }
+    pour(256); return res;
+  }
 
   return { png, encode, insert, read, runs, fromLines, objects, owner, inside, beside, trace, scene, FRONT };
 })();

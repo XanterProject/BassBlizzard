@@ -33,13 +33,13 @@ try
             var body = new MemoryStream(); c.Request.InputStream.CopyTo(body); var data = body.ToArray();
             if (path.StartsWith("/file/")) files[path[6..]] = data; else if (path == "/case") Check(JsonDocument.Parse(data).RootElement); else end = System.Text.Encoding.UTF8.GetString(data);
         }
-        else if (path is "/check.html" or "/map.js" or "/detect.js" or "/snow.js") { answer = File.ReadAllBytes(Path.Combine(path == "/check.html" ? own : page, path[1..])); c.Response.ContentType = path.EndsWith("js") ? "text/javascript" : "text/html"; }
+        else if (path is "/check.html" or "/map.js" or "/detect.js" or "/snow.js" or "/bowls.js" or "/yard.js") { answer = File.ReadAllBytes(Path.Combine(path == "/check.html" ? own : page, path[1..])); c.Response.ContentType = path.EndsWith("js") ? "text/javascript" : "text/html"; }
         else c.Response.StatusCode = 404;
         c.Response.OutputStream.Write(answer); c.Response.Close();
     }
 }
 finally { browser.Kill(true); browser.WaitForExit(5000); try { Directory.Delete(profile, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
-if (end != "") { Console.WriteLine("FAIL page: " + end); failed++; } if (cases != (part == "maps" ? 10 : part == "pictures" ? 4 : 14)) { Console.WriteLine($"FAIL only {cases} cases"); failed++; }
+if (end != "") { Console.WriteLine("FAIL page: " + end); failed++; } if (cases != (part == "maps" ? 14 : part == "pictures" ? 5 : 19)) { Console.WriteLine($"FAIL only {cases} cases"); failed++; }
 Console.WriteLine(failed == 0 ? $"all {cases} fine" : $"{failed} failed"); return failed == 0 ? 0 : 1;
 
 void Check(JsonElement c)
@@ -52,6 +52,7 @@ void Check(JsonElement c)
         if (m.Width != c.GetProperty("w").GetInt32() || m.Height != c.GetProperty("h").GetInt32()) wrong.Add("size");
         if (!m.Kinds.SequenceEqual(c.GetProperty("kinds").EnumerateArray().Select(k => k.GetString()))) wrong.Add("kinds");
         uint h = 2166136261; foreach (byte b in m.Ids) h = (h ^ b) * 16777619; if (h != c.GetProperty("hash").GetUInt32()) wrong.Add("pixels");
+        if (m.Bowls.Length != c.GetProperty("bowls").GetInt32()) wrong.Add($"{m.Bowls.Length} bowls");
         if (!c.GetProperty("same").GetBoolean()) wrong.Add("the page cannot read its own file");
         var ledges = WallScene.Trace(m); if (c.TryGetProperty("tops", out var tops)) foreach (var t in tops.EnumerateArray()) { int a = t[0].GetInt32(), b = t[1].GetInt32(), y = t[2].GetInt32(); if (!ledges.Exists(l => l.X == a && l.X + l.Y.Count - 1 == b && l.Y.TrueForAll(v => v == y))) wrong.Add($"no edge at {a}..{b}, {y}"); }
         var s = new WallScene(m, new Rectangle(0, 0, m.Width, m.Height)); int i = 0; // column by column
