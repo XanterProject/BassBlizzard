@@ -131,7 +131,8 @@ const ShapeMap = (() => {
 
   /** Every line becomes a strip whose top is the line. Lower lines lie in front; a strip never covers the line of another one.
       objects: closed outlines of the foreground, the front-most last. Lines pass behind them, only those that lie on an object are in front of it.
-      An object gathers no snow by itself: it is cut into upright slices with two ids in turn, too narrow for a ledge. owners tells for each line whose it is. */
+      An object gathers no snow by itself: it is cut into upright slices with two ids in turn, too narrow for a ledge. owners tells for each line whose it is.
+      tiers: the last id that lies behind all objects, then the last one of each object with its lines; snow of a bowl takes the one of its place. */
   function fromLines(lines, w, h, objects = []) {
     const ids = new Uint8Array(w * h), owners = lines.map(l => owner(l, objects, h)), groups = [-1, ...objects.keys()].map(k => {
       const all = lines.flatMap((l, i) => owners[i] === k ? runs(l, w, h) : []); for (const r of all) { let s = 0, n = 0; for (const v of r.y) if (v === v) { s += v; n++; } r.mean = s / n; } return all.sort((a, b) => a.mean - b.mean);
@@ -148,11 +149,11 @@ const ShapeMap = (() => {
       return tops;
     };
     const cover = p => { const a = kinds.push(FRONT), b = kinds.push(FRONT); fill(p, w, h, (y, x0, x1) => { for (let x = x0; x < x1; x++) ids[y * w + x] = (x / SLICE | 0) & 1 ? b : a; }); };
-    const back = lay(groups[0], own ? 255 - objects.length * 2 - front : 253 - Math.min(front, 200)), behind = kinds.length;
-    if (own) objects.forEach((p, k) => { cover(p); lay(groups[k + 1], 255); });
-    else { const a = kinds.push(FRONT), b = kinds.push(FRONT); for (const p of objects) fill(p, w, h, (y, x0, x1) => { for (let x = x0; x < x1; x++) ids[y * w + x] = (x / SLICE | 0) & 1 ? b : a; }); lay(groups.slice(1).flat().sort((p, q) => p.mean - q.mean), 255 - kinds.length); }
+    const back = lay(groups[0], own ? 255 - objects.length * 2 - front : 253 - Math.min(front, 200)), behind = kinds.length, tiers = [behind];
+    if (own) objects.forEach((p, k) => { cover(p); lay(groups[k + 1], 255); tiers.push(kinds.length); });
+    else { const a = kinds.push(FRONT), b = kinds.push(FRONT); for (const p of objects) fill(p, w, h, (y, x0, x1) => { for (let x = x0; x < x1; x++) ids[y * w + x] = (x / SLICE | 0) & 1 ? b : a; }); lay(groups.slice(1).flat().sort((p, q) => p.mean - q.mean), 255 - kinds.length); objects.forEach(() => tiers.push(kinds.length)); }
     if (objects.length) join(ids, w, h, back, behind);
-    return { w, h, ids, kinds, owners };
+    return { w, h, ids, kinds, owners, tiers };
   }
 
   /** Lets the snow of lines behind the foreground reach right up to it, for the rules of lay() and end(). */
