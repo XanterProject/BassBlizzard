@@ -32,6 +32,7 @@
 
   // ---------- lines ----------
   function rebuild() {
+    keepKnots();
     const plain = lines.filter(l => !closed(l)), things = lines.filter(l => l.front); map = ShapeMap.fromLines(plain.map(l => toFrame(l.p)), W, H, things.map(l => toFrame(l.p))); map.bowls = lines.filter(l => l.bowl).map(l => reckon(l, things)); scene = ShapeMap.scene(map);
     above = new Set(plain.filter((_, i) => map.owners[i] >= 0)); const holds = new Uint8Array(256), used = new Uint8Array(256); const heaps = map.bowls.map(b => Bowls.parts(b, W, H).length), full = heaps.filter(Boolean).length, ledges = scene.filter(l => l.r === undefined); for (const l of ledges) holds[l.id] = 1; if (things.length) for (const v of map.ids) used[v] = 1; else used.fill(1); bare = map.kinds.map((_, i) => !holds[i + 1]);
     const n = ledges.length, idle = bare.filter((b, i) => b && used[i + 1] && map.kinds[i] !== ShapeMap.FRONT).length; // a line may cross itself or the border, so ledges are counted, not lines
@@ -150,7 +151,7 @@
   function hollow(p) {
     if (lines.filter(l => l.bowl).length >= Bowls.MOST) { $("hint").textContent = `Больше ${Bowls.MOST} чаш на картинку нельзя.`; show(); return; }
     const b = { p: toPicture(p), bowl: true, level: lift(Bowls.half(p, H)), walls: [] }; change(lines.concat(b)); const why = Bowls.why(reckon(b), W, H);
-    $("hint").textContent = why ? { outside: "Эта область вне кадра.", small: "Область слишком узкая, снег в ней не удержится.", level: "Уровень у самого дна. Подними его инструментом «Уровень»." }[why] : "Снег засыплет область до половины. Другая высота: «Уровень» (T). Разделить на горки: «Стена» (W).";
+    $("hint").textContent = why ? { outside: "Эта область вне кадра.", small: "Область слишком узкая, снег в ней не удержится.", level: "Уровень у самого дна. Подними его инструментом «Уровень»." }[why] : "Готово: снег засыплет её до половины. Высота: «Уровень» (T). Поправить контур: двойной щелчок по нему.";
   }
 
   /** A wall is given to every bowl it passes through; an end that nearly touches the outline is led across it, or snow would leak past. */
@@ -182,13 +183,75 @@
 
   /** An area: its outline, the snow up to the level, walls. */
   function basin(l, doomed) {
-    const p = toFrame(l.p), held = stroke?.bowl === l, y = drop(held ? stroke.level : l.level), x = p.map(q => q[0]), x0 = Math.min(...x), x1 = Math.max(...x); g.save(); if (!cups) g.globalAlpha = 0.45;
+    const p = toFrame(ring(l)), held = stroke?.bowl === l, y = drop(held ? stroke.level : l.level), x = p.map(q => q[0]), x0 = Math.min(...x), x1 = Math.max(...x); g.save(); if (!cups) g.globalAlpha = 0.45;
     g.beginPath(); p.forEach((q, i) => i ? g.lineTo(...q) : g.moveTo(...q)); g.closePath(); g.save(); g.clip(); g.fillStyle = doomed ? "#ff4b3370" : "#ffc85a2e"; g.fillRect(0, 0, W, H); if (!doomed) { g.fillStyle = "#ffffff66"; g.fillRect(x0, y, x1 - x0, H); }
     g.beginPath(); g.moveTo(x0, y); g.lineTo(x1, y); g.lineWidth = (held ? 5 : 4) / eye.z; g.strokeStyle = "#0009"; g.stroke(); g.lineWidth = (held ? 3 : 2) / eye.z; g.strokeStyle = "#fff"; g.stroke(); g.restore();
     g.beginPath(); p.forEach((q, i) => i ? g.lineTo(...q) : g.moveTo(...q)); g.closePath(); g.lineJoin = g.lineCap = "round"; g.lineWidth = 4 / eye.z; g.strokeStyle = "#0009"; g.stroke(); g.lineWidth = 2 / eye.z; g.strokeStyle = doomed ? "#ff9d8f" : "#ffc85a"; g.stroke();
     for (const w of l.walls) fence(toFrame(w)); g.restore();
   }
   function fence(p) { g.beginPath(); p.forEach((q, i) => i ? g.lineTo(...q) : g.moveTo(...q)); g.lineJoin = g.lineCap = "round"; g.lineWidth = 7 / eye.z; g.strokeStyle = "#000b"; g.stroke(); g.lineWidth = 4 / eye.z; g.strokeStyle = "#ff8a3d"; g.stroke(); }
+
+  // ---------- changing a finished outline ----------
+  // knots: the outline taken up, { l: its item in lines, i: its place there, at: which of its points are shown as knots, pick: the one chosen last }.
+  // The points between two knots keep their small bends and only go along.
+  let knots = null, press = null; // press: the last one, to notice a double click
+  const ring = l => stroke?.draft && knots?.l === l ? stroke.draft : l.p;
+
+  /** The points of a closed outline that matter at this magnification. */
+  function corners(p) {
+    if (p.length < 5) return [...p.keys()]; let far = 0, most = -1; p.forEach((q, i) => { const d = Math.hypot(q[0] - p[0][0], q[1] - p[0][1]); if (d > most) { most = d; far = i; } });
+    const keep = new Set([...Contours.simple(p.slice(0, far + 1), 6 / eye.z / scale()), ...Contours.simple([...p.slice(far), p[0]], 6 / eye.z / scale())]); return p.flatMap((q, i) => keep.has(q) ? [i] : []);
+  }
+  function take(l) { knots = { l, i: lines.indexOf(l), at: corners(l.p), pick: -1 }; $("hint").textContent = HINTS.knots; cursor(); show(); }
+  function leave() { knots = null; $("hint").textContent = HINTS[tool]; cursor(); show(); }
+  /** After an undo the same outline is looked up again. */
+  function keepKnots() { if (!knots || lines[knots.i] === knots.l) return; const l = lines[knots.i]; if (!l || !closed(l) || !l.bowl !== !knots.l.bowl) { knots = null; cursor(); return; } if (l.p.length !== knots.l.p.length) { knots.at = corners(l.p); knots.pick = -1; } knots.l = l; }
+
+  /** The closest place on a closed outline: { k: the point before it, x, y, off }, in the units of the outline. */
+  function closest(p, [px, py]) {
+    let res = { off: Infinity }; p.forEach((a, k) => { const b = p[(k + 1) % p.length], dx = b[0] - a[0], dy = b[1] - a[1], n = dx * dx + dy * dy, t = n ? clamp(((px - a[0]) * dx + (py - a[1]) * dy) / n, 0, 1) : 0, x = a[0] + dx * t, y = a[1] + dy * t, off = Math.hypot(x - px, y - py); if (off < res.off) res = { k, x, y, off }; }); return res;
+  }
+  /** What of the outline is under the cursor: { knot } or { side: the knots at its ends, spot }, or null. */
+  function hit(p) {
+    const f = toFrame(knots.l.p); let best = 10 / eye.z, knot = -1; for (const i of knots.at) { const d = Math.hypot(f[i][0] - p[0], f[i][1] - p[1]); if (d < best) { best = d; knot = i; } } if (knot >= 0) return { knot };
+    const spot = closest(f, p); if (spot.off * eye.z > 9) return null; const n = knots.at.findLastIndex(i => i <= spot.k), a = knots.at.at(n), b = knots.at[(knots.at.indexOf(a) + 1) % knots.at.length]; return { side: [a, b], spot };
+  }
+  /** The outline that a double click takes up: of an area among bowls, of an object with the foreground tool. */
+  function near(p) {
+    let best = 10 / eye.z, res = null; if (cups ? !LOOSE.includes(tool) && tool !== "level" : tool !== "front") return null;
+    for (const l of lines) if (cups ? l.bowl : l.front) { const { off } = closest(toFrame(l.p), p); if (off <= best) { best = off; res = l; } } return res;
+  }
+  /** Moves some knots by [dx, dy]; the points between a moved and a resting knot follow in part. */
+  function shifted(p, at, moved, [dx, dy]) {
+    const res = p.map(q => q.slice()); at.forEach((a, n) => {
+      const b = at[(n + 1) % at.length], wa = moved.includes(a) ? 1 : 0, wb = moved.includes(b) ? 1 : 0; if (!wa && !wb) return; const run = [a]; for (let i = a; i !== b;) { i = (i + 1) % p.length; run.push(i); }
+      const way = [0]; for (let i = 1; i < run.length; i++) way.push(way[i - 1] + Math.hypot(p[run[i]][0] - p[run[i - 1]][0], p[run[i]][1] - p[run[i - 1]][1]));
+      run.slice(0, -1).forEach((k, i) => { const t = way.at(-1) ? way[i] / way.at(-1) : 0, w = wa + (wb - wa) * t; res[k] = [p[k][0] + dx * w, p[k][1] + dy * w]; });
+    }); return res;
+  }
+  function reshape(p, at = knots.at, chosen = knots.pick) {
+    const l = { ...knots.l, p }; if (l.bowl) l.level = clamp(l.level, ...span(l)); knots = { l, i: knots.i, at, pick: chosen }; change(lines.map((q, i) => i === knots.i ? l : q));
+  }
+  /** A press while knots are shown. */
+  function handle(p, twice) {
+    const h = hit(p); if (!h) { leave(); return; }
+    if (h.side && twice) { const [q] = toPicture([[h.spot.x, h.spot.y]]), k = h.spot.k + 1; reshape([...knots.l.p.slice(0, k), q, ...knots.l.p.slice(k)], [...knots.at.map(i => i >= k ? i + 1 : i), k].sort((a, b) => a - b), k); return; }
+    knots.pick = h.knot ?? -1; stroke = { p: [p], from: p, was: lines, moved: h.side ?? [h.knot], one: h.knot }; cursor(); show();
+  }
+  function tug(p, e) {
+    if (!stroke.draft && Math.hypot(p[0] - stroke.from[0], p[1] - stroke.from[1]) * eye.z < 3) return; let to = p;
+    if (stroke.one !== undefined) { const own = toFrame([knots.l.p[stroke.one]])[0]; to = [own[0] + p[0] - stroke.from[0], own[1] + p[1] - stroke.from[1]]; if (e.shiftKey) to = level(own, to); else if (sticky(e)) to = Contours.nudge(look(), to, 7 / eye.z); to = [to[0] - own[0] + stroke.from[0], to[1] - own[1] + stroke.from[1]]; } else if (e.shiftKey) to = level(stroke.from, p);
+    const s = scale(); stroke.draft = shifted(knots.l.p, knots.at, stroke.moved, [(to[0] - stroke.from[0]) / s, (to[1] - stroke.from[1]) / s]);
+  }
+  /** Takes the chosen knot out, with the bends beside it: a straight side is left. */
+  function unknot() {
+    const { at, pick: k, l } = knots, n = at.indexOf(k); if (n < 0) return; if (at.length < 4) { $("hint").textContent = "Меньше трёх узлов оставить нельзя."; return; }
+    const a = at[(n + at.length - 1) % at.length], b = at[(n + 1) % at.length], gone = new Set(); for (let i = (a + 1) % l.p.length; i !== b; i = (i + 1) % l.p.length) gone.add(i);
+    const left = l.p.flatMap((_, i) => gone.has(i) ? [] : [i]); reshape(left.map(i => l.p[i]), at.filter(i => i !== k).map(i => left.indexOf(i)), -1);
+  }
+  function showKnots() {
+    const f = toFrame(ring(knots.l)); for (const i of knots.at) { const close = i === knots.pick || mouse && Math.hypot(f[i][0] - mouse[0], f[i][1] - mouse[1]) * eye.z < 130, r = (i === knots.pick ? 7 : close ? 5.5 : 3) / eye.z; g.beginPath(); g.rect(f[i][0] - r, f[i][1] - r, r * 2, r * 2); g.fillStyle = i === knots.pick ? "#ff4b33" : "#fff"; g.fill(); g.lineWidth = 1.8 / eye.z; g.strokeStyle = "#1f2430"; g.stroke(); }
+  }
 
   // ---------- broken line ----------
   const sticky = e => $("hold").checked !== !!e?.altKey;
@@ -248,6 +311,7 @@
       else { if (!stroke.live) { const l = tidy(stroke); stroke.live = l.length ? l : [stroke.p]; } path(stroke.live, "#ff4b33", false); }
       if ((tool === "pen" || loose()) && mouse) { g.beginPath(); g.moveTo(...stroke.p.at(-1)); g.lineTo(...mouse); g.lineWidth = 1.5 / eye.z; g.strokeStyle = "#fffc"; g.stroke(); }
     }
+    if (knots && !later) showKnots();
     if (chain) {
       const parts = chain.parts.slice(), from = chain.p.at(-1); let to = null; if (mouse && !dragging && !space && Math.hypot(mouse[0] - from[0], mouse[1] - from[1]) * eye.z >= 6) { to = spot(mouse, chain.keys ?? {}); parts.push(leg(from, to, chain.keys ?? {})); }
       if (chain.kind !== "poly") { if (parts.length) chain.kind === "wall" ? fence(parts.flat()) : thing(parts.flat(), true); } else if (parts.length) path(parts, "#ff4b33", false); for (const q of to ? [...chain.p, to] : chain.p) { g.beginPath(); g.arc(...q, 4.5 / eye.z, 0, 7); g.fillStyle = "#fff"; g.fill(); g.lineWidth = 2 / eye.z; g.strokeStyle = "#1f2430"; g.stroke(); }
@@ -271,7 +335,7 @@
   function overlay() { // lines behind the objects, the objects, lines on them, bowls
     for (const on of [false, true]) {
       const good = [], idle = []; for (const l of lines) if (!closed(l) && above.has(l) === on) { const f = toFrame(l.p); (later || holding(f) ? good : idle).push(f); }
-      path(good, "#ff4b33", false); path(idle, "#ffd0c8", true); if (!on) for (const l of lines) if (l.front) thing(toFrame(l.p), false, stroke?.doomed?.has(l) && lines === stroke.was);
+      path(good, "#ff4b33", false); path(idle, "#ffd0c8", true); if (!on) for (const l of lines) if (l.front) thing(toFrame(ring(l)), false, stroke?.doomed?.has(l) && lines === stroke.was);
     }
     for (const l of lines) if (l.bowl) basin(l, stroke?.doomed?.has(l));
   }
@@ -290,12 +354,13 @@
     poly: "Щёлкай по точкам. Двойной щелчок или Enter закончит, Backspace уберёт точку, Esc бросит.",
     front: "Обведи предмет с зажатой кнопкой или щёлкай по точкам, и снег уйдёт за него. Замыкают контур первая точка, двойной щелчок или Enter.",
     area: "Обведи место, которое засыплет снегом: с зажатой кнопкой или щелчками по точкам. Замыкают контур первая точка, двойной щелчок или Enter.",
+    knots: "Тяни узел или сторону. Двойной щелчок по стороне добавит узел, Delete уберёт выбранный. Щелчок в стороне или Enter закончит.",
     wall: "Проведи стену внутри области, рукой или по точкам: снег по её сторонам ляжет отдельными горками. Enter закончит.", level: "Потяни область вверх или вниз: до этой высоты её засыплет снегом.",
     erase: "Проведи по лишним линиям или щёлкни по предмету. Ctrl и колесо меняют размер.", hand: "Тащи картинку. Колесо приближает. С любым инструментом то же делает зажатый пробел.", move: "Тащи картинку и крути колесо: так выбирают, что попадёт на обои." };
   const WIPE_CUPS = "Проведи по лишней стене или щёлкни по области, чтобы убрать её. Ctrl и колесо меняют размер.";
-  function cursor() { view.style.cursor = dragging ? "grabbing" : tool === "level" && !space ? "ns-resize" : space || tool === "hand" ? "grab" : tool === "move" ? "move" : tool === "erase" ? "none" : "crosshair"; }
+  function cursor() { view.style.cursor = dragging ? "grabbing" : knots && !space ? stroke || mouse && hit(mouse) ? "move" : "default" : tool === "level" && !space ? "ns-resize" : space || tool === "hand" ? "grab" : tool === "move" ? "move" : tool === "erase" ? "none" : "crosshair"; }
   function pick(t) {
-    finish(); tool = t; stroke = null; const own = document.querySelector(`[data-tool=${t}]`).dataset.mode; if (own) mode(own === "cups"); for (const b of document.querySelectorAll("[data-tool]")) b.setAttribute("aria-pressed", b.dataset.tool === t); for (const o of $("options").children) o.hidden = !o.dataset.for.split(" ").includes(t);
+    finish(); knots = press = null; tool = t; stroke = null; const own = document.querySelector(`[data-tool=${t}]`).dataset.mode; if (own) mode(own === "cups"); for (const b of document.querySelectorAll("[data-tool]")) b.setAttribute("aria-pressed", b.dataset.tool === t); for (const o of $("options").children) o.hidden = !o.dataset.for.split(" ").includes(t);
     $("hint").textContent = t === "erase" && cups ? WIPE_CUPS : HINTS[t]; cursor(); if (t !== "move" && t !== "hand") $("lines").checked = true; show();
   }
 
@@ -310,7 +375,10 @@
     if (e.button === 1 || e.button === 2 || !e.button && (space || tool === "hand")) { dragging = { eye: true, x: e.clientX, y: e.clientY }; cursor(); e.preventDefault(); return; } if (e.button) return;
     if (tool === "move") { dragging = { x: e.clientX, y: e.clientY }; cursor(); return; }
     $("lines").checked = true; // what is being drawn must be seen, also over the snow
-    if (later) settle(); if (tool === "poly" || chain) { add(p, e); if (chain) chain.keys = e; show(); return; } if (tool === "level") { const b = grip(p); if (!b) { $("hint").textContent = lines.some(l => l.bowl) ? "Нажми внутри области и потяни вверх или вниз." : "Сначала отметь область (A)."; return; } stroke = { p: [p], was: lines, bowl: b, level: b.level, from: p }; show(); return; }
+    if (later) settle(); const twice = press && e.timeStamp - press.t < 450 && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 6; press = twice ? null : { t: e.timeStamp, x: e.clientX, y: e.clientY };
+    if (knots) { handle(p, twice); return; }
+    if (twice && !chain?.parts.length) { const l = near(p); if (l) { chain = null; take(l); rebuild(); return; } }
+    if (tool === "poly" || chain) { add(p, e); if (chain) chain.keys = e; show(); return; } if (tool === "level") { const b = grip(p); if (!b) { $("hint").textContent = lines.some(l => l.bowl) ? "Нажми внутри области и потяни вверх или вниз." : "Сначала отметь область (A)."; return; } stroke = { p: [p], was: lines, bowl: b, level: b.level, from: p }; show(); return; }
     if (tool === "erase" && cups) { const r = +$("rubber").value / eye.z, b = holder(p), wall = lines.some(l => l.bowl && l.walls.some(w => erase(toFrame(w), p, p, r))); stroke = { p: [p], was: lines, only: b && !wall, doomed: new Set(b && !wall ? [b] : []) }; scrape(p, p); show(); return; }
     if (tool === "erase") {
       // pressed on an object: it goes, and the lines behind it stay; but first the snow lines on it
@@ -323,9 +391,9 @@
       const dx = e.clientX - dragging.x, dy = e.clientY - dragging.y; dragging.x = e.clientX; dragging.y = e.clientY;
       if (dragging.eye) { eye.x += dx; eye.y += dy; fitted = false; } else { const s = scale() * eye.z; cx -= dx / s; cy -= dy / s; frameChanged(); }
     } else if (stroke) { if (stroke.click && Math.hypot(mouse[0] - stroke.from[0], mouse[1] - stroke.from[1]) * eye.z > 5) stroke.click = false; for (const q of e.getCoalescedEvents?.()?.length ? e.getCoalescedEvents() : [e]) {
-      const p = at(q); if (stroke.bowl) raise(drop(stroke.bowl.level) + p[1] - stroke.from[1]); else if (tool === "erase") { (cups ? scrape : wipe)(stroke.p.at(-1), p); stroke.p = [p]; } else if (tool === "line" || e.shiftKey && !loose()) { stroke.p = [stroke.from, tool === "line" && e.shiftKey ? level(stroke.from, p) : p]; stroke.straight = true; stroke.live = null; }
+      const p = at(q); if (stroke.moved) tug(p, e); else if (stroke.bowl) raise(drop(stroke.bowl.level) + p[1] - stroke.from[1]); else if (tool === "erase") { (cups ? scrape : wipe)(stroke.p.at(-1), p); stroke.p = [p]; } else if (tool === "line" || e.shiftKey && !loose()) { stroke.p = [stroke.from, tool === "line" && e.shiftKey ? level(stroke.from, p) : p]; stroke.straight = true; stroke.live = null; }
       else { if (stroke.straight) { stroke.straight = false; stroke.p = [stroke.from]; } follow(p, e.altKey); }
-    } }
+    } } else if (knots) cursor();
     show();
   });
   /** The pencil is pulled by the cursor on a short string: a trembling hand moves only the string. */
@@ -337,6 +405,7 @@
   function up(e) {
     const s = stroke; stroke = null; if (dragging) { dragging = null; cursor(); if (later) settle(); } if (!s) return;
     if (e.type === "pointercancel") { lines = s.was; rebuild(); return; }
+    if (s.moved) { if (s.draft) reshape(s.draft); cursor(); show(); return; }
     if (s.bowl) { if (Math.abs(s.level - s.bowl.level) > 0.5) change(lines.map(l => l === s.bowl ? { ...l, level: s.level } : l)); else show(); return; }
     if (cups && tool === "erase" && lines.every((l, i) => l === s.was[i])) lines = s.was;
     if (tool === "erase") { if (lines === s.was && s.doomed.size) lines = lines.filter(l => !s.doomed.has(l)); /* a stroke that took lines spares the objects under them */ if (lines !== s.was) { const next = lines; lines = s.was; change(next); } return; }
@@ -365,6 +434,7 @@
     if (cmd) { if (key === "KeyS") { e.preventDefault(); if (!$("save").disabled) save(); } else if (key === "KeyZ") { e.preventDefault(); if (chain && !e.shiftKey) shorter(); else if (!stroke) e.shiftKey ? redo() : undo(); } else if (key === "KeyY") { e.preventDefault(); if (!stroke) redo(); } return; }
     if (key === "AltLeft" || key === "AltRight") { e.preventDefault(); return; } if (e.altKey) return; // Alt alone would open the menu of the browser
     if (key === "Space" && (e.target === document.body || e.target === view)) { e.preventDefault(); if (!stroke && !space) { space = true; cursor(); show(); } return; }
+    if (knots && !stroke && ["Enter", "NumpadEnter", "Escape", "Backspace", "Delete"].includes(key)) { e.preventDefault(); if (key === "Backspace" || key === "Delete") unknot(); else leave(); return; }
     if (chain && ["Enter", "NumpadEnter", "Escape", "Backspace"].includes(key)) { e.preventDefault(); if (key === "Escape") { chain = null; show(); } else if (key === "Backspace") shorter(); else finish(); return; }
     if (key === "Escape" && stroke) { lines = stroke.was; stroke = null; rebuild(); } if (stroke || dragging || e.repeat && !key.startsWith("Bracket")) return;
     if (KEYS[key]) pick(KEYS[key]); else if (key === "Digit1" || key === "Numpad1") zoomed(1 / ratio()); else if (key === "KeyF") search(); else if (key === "KeyS") $("snow").click(); else if (key === "KeyM" && (tool === "poly" || loose())) $("hold").click(); else if (key === "KeyQ") enter(!cups); else if (key === "Backslash") $("fold").click(); else if (key === "Slash" && e.shiftKey || key === "F1") { e.preventDefault(); $("help").showModal(); }
