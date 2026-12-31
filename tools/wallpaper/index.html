@@ -14,23 +14,27 @@
   <button id="other" type="button" title="Ctrl+O"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19V5h6l2 3h10v11z"/></svg>Открыть</button>
   <button id="undo" type="button" class="icon" title="Отменить (Ctrl+Z)" aria-label="Отменить"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5L4 9l4 4M4 9h10a5.5 5.5 0 010 11h-4"/></svg></button>
   <button id="redo" type="button" class="icon" title="Вернуть (Ctrl+Shift+Z)" aria-label="Вернуть"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 5l4 4-4 4M20 9H10a5.5 5.5 0 000 11h4"/></svg></button>
+  <div id="mode" role="group" aria-label="Режим"><button id="surfaces" type="button" aria-pressed="true" title="Q">Поверхности</button><button id="cups" type="button" aria-pressed="false" title="Q. Места, которые засыпает снегом до заданной высоты">Чаши</button></div>
   <div id="options">
     <label data-for="pen" title="Насколько крепко линия липнет к контуру. Ctrl и колесо меняют, Alt отключает на время">Магнит<input id="magnet" type="range" min="0" max="100" value="60"></label>
-    <label data-for="pen front" title="Гасит дрожь руки">Плавность<input id="smooth" type="range" min="0" max="100" value="40"></label>
-    <label class="check" data-for="poly front" title="M. Линия сама ложится на контур картинки. Alt переключает на время"><input id="hold" type="checkbox" checked>С магнитом</label>
+    <label data-for="pen front area wall" title="Гасит дрожь руки">Плавность<input id="smooth" type="range" min="0" max="100" value="40"></label>
+    <label class="check" data-for="poly front area wall" title="M. Линия сама ложится на контур картинки. Alt переключает на время"><input id="hold" type="checkbox" checked>С магнитом</label>
     <label data-for="erase" title="Ctrl и колесо мыши">Размер<input id="rubber" type="range" min="8" max="120" value="28"></label>
     <button data-for="erase" id="clear" type="button">Стереть всё</button>
     <label data-for="move">Масштаб картинки на холсте<input id="zoom" type="range" min="0" max="100" value="0"></label>
-    <span data-for="line hand"></span>
+    <span data-for="line hand level"></span>
   </div>
   <button id="save" class="main" type="button" title="Ctrl+S">Скачать обои</button>
 </header>
 
 <nav id="tools" aria-label="Инструменты">
-  <button type="button" data-tool="pen" aria-pressed="false" title="Карандаш (B)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19zM13.5 6.500l4 4"/></svg><span>Карандаш</span><kbd>B</kbd></button>
-  <button type="button" data-tool="line" aria-pressed="false" title="Прямая (L)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18L18 6"/><circle cx="4.5" cy="19.5" r="2"/><circle cx="19.5" cy="4.5" r="2"/></svg><span>Прямая</span><kbd>L</kbd></button>
-  <button type="button" data-tool="poly" aria-pressed="false" title="Ломаная по точкам (P)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.6 16.3L8.4 8.7M10.6 8.600l3.8 5M16.6 13.400l3-6.8"/><circle cx="3.8" cy="18" r="1.9"/><circle cx="9.3" cy="7" r="1.9"/><circle cx="15.7" cy="15" r="1.9"/><circle cx="20.3" cy="5" r="1.9"/></svg><span>Ломаная</span><kbd>P</kbd></button>
-  <button type="button" data-tool="front" aria-pressed="false" title="Передний план: снег уходит за обведённый предмет (O)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 17h4M18 17h4"/><path d="M8 21V9l4-6 4 6v12z" fill="currentColor" fill-opacity=".25"/></svg><span>Передний план</span><kbd>O</kbd></button>
+  <button type="button" data-tool="pen" data-mode="surfaces" aria-pressed="false" title="Карандаш (B)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19zM13.5 6.500l4 4"/></svg><span>Карандаш</span><kbd>B</kbd></button>
+  <button type="button" data-tool="line" data-mode="surfaces" aria-pressed="false" title="Прямая (L)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18L18 6"/><circle cx="4.5" cy="19.5" r="2"/><circle cx="19.5" cy="4.5" r="2"/></svg><span>Прямая</span><kbd>L</kbd></button>
+  <button type="button" data-tool="poly" data-mode="surfaces" aria-pressed="false" title="Ломаная по точкам (P)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.6 16.3L8.4 8.7M10.6 8.600l3.8 5M16.6 13.400l3-6.8"/><circle cx="3.8" cy="18" r="1.9"/><circle cx="9.3" cy="7" r="1.9"/><circle cx="15.7" cy="15" r="1.9"/><circle cx="20.3" cy="5" r="1.9"/></svg><span>Ломаная</span><kbd>P</kbd></button>
+  <button type="button" data-tool="front" data-mode="surfaces" aria-pressed="false" title="Передний план: снег уходит за обведённый предмет (O)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 17h4M18 17h4"/><path d="M8 21V9l4-6 4 6v12z" fill="currentColor" fill-opacity=".25"/></svg><span>Передний план</span><kbd>O</kbd></button>
+  <button type="button" data-tool="area" data-mode="cups" aria-pressed="false" title="Область, которую засыплет снегом (A)" hidden><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6c0 9 3 13 8 13s8-4 8-13"/><path d="M5.5 12h13" stroke-dasharray="2.5 2.8"/><path d="M4 6h16" stroke-dasharray="2.5 2.8"/></svg><span>Область</span><kbd>A</kbd></button>
+  <button type="button" data-tool="wall" data-mode="cups" aria-pressed="false" title="Стена, которая делит область (W)" hidden><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4zM4 9.7h16M4 14.3h16M12 5v4.7M8 9.7v4.6M16 9.7v4.6M12 14.3V19"/></svg><span>Стена</span><kbd>W</kbd></button>
+  <button type="button" data-tool="level" data-mode="cups" aria-pressed="false" title="Уровень снега в области (T)" hidden><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h18M12 3.5v5M12 20.5v-5M9.5 6L12 3.5 14.5 6M9.5 18l2.5 2.5 2.5-2.5"/></svg><span>Уровень</span><kbd>T</kbd></button>
   <button type="button" data-tool="erase" aria-pressed="false" title="Ластик (E)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 20l-4.5-4.500a1.5 1.5 0 010-2L13 4l7.5 7.500L12 20zM8.5 8.500l7.5 7.500M8 20h12"/></svg><span>Ластик</span><kbd>E</kbd></button>
   <button type="button" data-tool="hand" aria-pressed="false" title="Рука (H)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 12V6a1.5 1.5 0 013 0v5-7a1.5 1.5 0 013 0v7-5.500a1.5 1.5 0 013 0V13v-3a1.5 1.5 0 013 0v5c0 4-2.5 6.5-6 6.5-3 0-4.5-1-6-3.500l-3.5-5.500c-.8-1.5 1-2.5 2-1.500z"/></svg><span>Рука</span><kbd>H</kbd></button>
   <button type="button" data-tool="move" aria-pressed="false" title="Кадр (C)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2v16h16M2 6h16v16"/></svg><span>Кадр</span><kbd>C</kbd></button>
@@ -44,7 +48,7 @@
 <section id="start">
   <h1>Снег на любые обои</h1>
   <p>Отметь на картинке крыши, полки и ветки, и «Снегопад» (BassBlizzard) будет укладывать на них снег.</p>
-  <div class="row"><button id="open" class="main" type="button">Выбрать картинку</button><button id="sample" type="button">Попробовать на примере</button></div>
+  <div class="row"><button id="open" class="main" type="button">Выбрать картинку</button><button id="sample" type="button">Пример: деревня</button><button id="yard" type="button">Пример: двор с чашами</button></div>
   <p class="quiet">Или просто перетащи файл сюда: JPG, PNG, WebP. Картинка никуда не отправляется, всё происходит в твоём браузере.</p>
 </section>
 
@@ -97,6 +101,7 @@
   <h2 id="helped">Клавиши и мышь</h2>
   <dl>
     <dt><kbd>B</kbd> <kbd>L</kbd> <kbd>P</kbd> <kbd>O</kbd> <kbd>E</kbd> <kbd>H</kbd> <kbd>C</kbd></dt><dd>карандаш, прямая, ломаная, передний план, ластик, рука, кадр</dd>
+    <dt><kbd>Q</kbd>, <kbd>A</kbd> <kbd>W</kbd> <kbd>T</kbd></dt><dd>чаши: переключить режим, область, стена, уровень</dd>
     <dt><kbd>Alt</kbd></dt><dd>рисовать без магнита, пока зажат</dd>
     <dt><kbd>Shift</kbd></dt><dd>у прямой и ломаной: ровно или под 45°, у карандаша: прямая</dd>
     <dt><kbd>Ctrl</kbd> + колесо</dt><dd>размер ластика, сила магнита карандаша</dd>
@@ -113,9 +118,11 @@
 </dialog>
 <div id="drop" hidden>Отпускай, поймаю</div>
 <input id="file" type="file" accept="image/*" hidden>
+<script src="bowls.js"></script>
 <script src="map.js"></script>
 <script src="detect.js"></script>
 <script src="snow.js"></script>
+<script src="yard.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
