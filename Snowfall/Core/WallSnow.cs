@@ -133,7 +133,7 @@ public sealed class WallSnow
     /// <summary>How much lower than in the middle the snow of a cup should still lie here: a heap that gets flatter as the cup fills.</summary>
     static float Heap(Wall w, int j)
     {
-        var b = w.Scene.Basins[w.Scene.Pool[j]]; if (!b.Cup) return 0; float u = (2 * w.Scene.X[j] - b.L - b.R) / (b.R - b.L); return w.Gap[b.Id] * 0.6f * (MathF.Sqrt(u * u + 0.02f) - 0.14f);
+        var b = w.Scene.Basins[w.Scene.Pool[j]]; if (!b.Cup) return 0; float u = (2 * w.Scene.X[j] - b.L - b.R) / (b.R - b.L); return Math.Min(w.Gap[b.Id], (b.R - b.L) * 0.5f) * 0.6f * (MathF.Sqrt(u * u + 0.02f) - 0.14f);
     }
 
     /// <summary>Takes snow off around a column, most in the middle. Returns how much came off.</summary>

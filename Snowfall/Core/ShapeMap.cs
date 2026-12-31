@@ -7,6 +7,8 @@ namespace Snowfall.Core;
 /// <summary>Which shape is in front at every pixel of a wallpaper, 0 for none. The format is described in docs/shape-map.md.</summary>
 public sealed record ShapeMap(int Width, int Height, byte[] Ids, string[] Kinds)
 {
+    /// <summary>Places marked by hand to fill with snow.</summary>
+    public Bowl[] Bowls { get; init; } = [];
     const int MostHeader = 1 << 20, MostSide = 16384, MostChunk = 300_000_000;
 
     /// <summary>Reads the map out of a PNG. Null and a reason if there is none or it is damaged. Only a failing disk throws (IOException).</summary>
@@ -52,14 +54,14 @@ public sealed record ShapeMap(int Width, int Height, byte[] Ids, string[] Kinds)
     {
         if (data.Length < 5) throw Bad("the map is cut short"); if (data[0] != 1) throw Bad($"unknown version {data[0]}");
         uint n = BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(1)); if (n > MostHeader || n > data.Length - 5) throw Bad("bad header length");
-        string[] kinds;
+        string[] kinds; Bowl[] bowls;
         using (var json = JsonDocument.Parse(data.AsMemory(5, (int)n)))
         {
             var o = json.RootElement; if (o.ValueKind != JsonValueKind.Object) throw Bad("bad header");
             int Side(string key) => o.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int side) && side is >= 1 and <= MostSide ? side : throw Bad("bad " + key);
             if (Side("width") != w || Side("height") != h) throw Bad("the map has another size than the picture");
             if (!o.TryGetProperty("shapes", out var list) || list.ValueKind != JsonValueKind.Array || list.GetArrayLength() > 255) throw Bad("bad list of shapes");
-            kinds = list.EnumerateArray().Select(s => s.ValueKind == JsonValueKind.Object && s.TryGetProperty("kind", out var k) && k.ValueKind == JsonValueKind.String ? Text(k) : "").ToArray();
+            kinds = list.EnumerateArray().Select(s => s.ValueKind == JsonValueKind.Object && s.TryGetProperty("kind", out var k) && k.ValueKind == JsonValueKind.String ? Text(k) : "").ToArray(); bowls = Bowl.Read(o, kinds.Length);
         }
         var ids = new byte[w * h]; int from = 5 + (int)n;
         using (var z = new ZLibStream(new MemoryStream(data, from, data.Length - from), CompressionMode.Decompress))
@@ -68,7 +70,7 @@ public sealed record ShapeMap(int Width, int Height, byte[] Ids, string[] Kinds)
             if (z.ReadByte() >= 0) throw Bad("too many pixels");
         }
         if (ids.AsSpan().ContainsAnyExceptInRange((byte)0, (byte)kinds.Length)) throw Bad("a pixel names an unknown shape");
-        return new ShapeMap(w, h, ids, kinds);
+        return new ShapeMap(w, h, ids, kinds) { Bowls = bowls };
     }
     static string Text(JsonElement e) { try { return e.GetString() ?? ""; } catch (InvalidOperationException) { return ""; } } // broken surrogates
 

@@ -182,6 +182,9 @@ static class WallTests
     static WindowBox Win(int l, int t, int r, int b, long id = 1) => new(id, l, t, r, b, false);
     /// <summary>Three shelves one above the other: at 100, 200 and 300.</summary>
     static readonly WallScene Shelves = new(Draw((x, y) => x is >= 60 and < 540 ? y is >= 100 and < 120 ? 1 : y is >= 200 and < 220 ? 2 : y is >= 300 and < 320 ? 3 : 0 : 0), Place);
+    /// <summary>A cup 200 wide and 200 deep with slanted walls, as the wallpaper page writes it.</summary>
+    static string Cup(int level, string walls = "[]", int id = 0) => $"{{\"id\":{id},\"level\":{level},\"area\":[[200,100],[400,100],[390,300],[210,300]],\"walls\":{walls}}}";
+    static WallScene Marked(string bowl) => new(Read(Png(W, H, "{\"width\":600,\"height\":400,\"shapes\":[],\"bowls\":[" + bowl + "]}", new byte[W * H]), out _)!, Place);
     /// <summary>A plate with a round hole, 120 across from its middle at 300, 200.</summary>
     static readonly WallScene Hole = new(Draw((x, y) => x is > 140 and < 460 && y is > 40 and < 360 && Far(x, y, 300, 200) >= 120 ? 1 : 0), Place);
     static float Surface(WallSnow w, WallScene s, float x) { float floor = 0; for (int i = 0; i < s.Count; i++) if (MathF.Abs(s.X[i] - x) < 2 && s.Top[i] > 200) floor = Math.Max(floor, s.Top[i]); return floor - w.HeightAt(x, floor); }
@@ -236,6 +239,25 @@ static class WallTests
             var (w, _) = Grown(2400, Hole, [new(270, 180, 76, 101)]); for (int x = 272; x < 344; x += 6) Check(Surface(w, Hole, x) >= 281, $"on the icon at {x}");
         });
 
+        Test("marked: a bowl without any shape fills to its level, as a heap", () =>
+        {
+            var s = Marked(Cup(200)); Check(s.Basins.Count == 1 && s.Basins[0].Cup && s.Count > 60, $"{s.Basins.Count} heaps, {s.Count} columns"); var (w, _) = Grown(3000, s); Near(Surface(w, s, 300), 185, 201, "middle"); Near(Surface(w, s, 215), 197, 210, "side");
+            (w, _) = Grown(200, s); Check(Surface(w, s, 300) < 296 && w.HeightAt(204, 300) < 0.5f, "no heap in the middle"); w.SetScenes([]); Go(w, 5); Check(w.Total == 0, "does not fall out");
+        });
+        Test("marked: the level counts, up to the rim", () => { float full = Grown(4000, Marked(Cup(102))).Item1.Total, half = Grown(4000, Marked(Cup(200))).Item1.Total, none = Marked(Cup(400)).Count; Check(full > half * 1.7f && none == 0, $"{full} {half} {none}"); });
+        Test("marked: a wall divides a bowl into two heaps", () => { var s = Marked(Cup(200, "[[[300,90],[300,310]]]")); Check(s.Basins.Count == 2 && s.Basins[0].R < 301 && s.Basins[1].L > 299, $"{s.Basins.Count} heaps"); });
+        Test("marked: it replaces the snow a shape would get there, and hides behind shapes in front", () =>
+        {
+            var ids = Draw((x, y) => x is >= 320 and < 340 ? 2 : y >= 300 ? 1 : 0).Ids; var s = new WallScene(Read(Png(W, H, "{\"width\":600,\"height\":400,\"shapes\":[{},{}],\"bowls\":[" + Cup(200, id: 1) + "]}", ids), out _)!, Place);
+            for (int i = 0; i < s.Count; i++) if (s.Pool[i] < 0 && s.X[i] is > 215 and < 310) Check(s.Most[i] < 0.5f, $"twice at {s.X[i]}"); Check(Enumerable.Range(0, s.Count).Any(i => s.Pool[i] < 0 && s.X[i] < 150 && s.Most[i] > 5), "the rest of the ledge is bare"); Check(s.Id.SequenceEqual(s.Id.Order()) && s.Pool.Any(p => p >= 0), "order");
+        });
+        Test("marked: a broken entry is left out, the map and the other bowls stay", () =>
+        {
+            foreach (string bad in new[] { "3", "null", "[]", "{}", "{\"id\":9,\"level\":5,\"area\":[[0,0],[9,0],[9,9]]}", "{\"id\":0,\"level\":\"5\",\"area\":[[0,0],[9,0],[9,9]]}", "{\"id\":0,\"level\":5,\"area\":[[0,0],[9,0]]}", "{\"id\":0,\"level\":5,\"area\":[[0,0],[9,0],[9,null]]}", "{\"id\":0,\"level\":1e300,\"area\":[[0,0],[9,0],[9,9]]}", "{\"id\":0.5,\"level\":5,\"area\":[[0,0],[9,0],[9,9]]}" })
+            { var m = Read(Png(W, H, "{\"width\":600,\"height\":400,\"shapes\":[],\"bowls\":[" + bad + "," + Cup(200) + "]}", new byte[W * H]), out var why); Check(m?.Bowls.Length == 1, $"{bad}: {why} {m?.Bowls.Length}"); }
+            foreach (string odd in new[] { "3", "{}", "null" }) Check(Read(Png(W, H, "{\"width\":600,\"height\":400,\"shapes\":[],\"bowls\":" + odd + "}", new byte[W * H]), out _)?.Bowls.Length == 0, odd);
+            Marked("{\"id\":0,\"level\":-900,\"area\":[[-9000,-9000],[9000,-9000],[9000,9000],[-9000,9000]]}");
+        });
         Test("wall: snow grows slowly and stops at its depth", () =>
         { float a = Grown(20).Item1.HeightAt(300, 100), b = Grown(120).Item1.HeightAt(300, 100), c = Grown(1500).Item1.HeightAt(300, 100); Near(a, 0.4f, 6, "20 s"); Check(b > a * 2, $"{a} -> {b}"); Near(c, 14, 31, "25 min"); });
         Test("wall: a new wallpaper sheds the old snow, then the new one grows", () =>
