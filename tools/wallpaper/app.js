@@ -216,10 +216,10 @@
     const f = toFrame(knots.l.p); let best = 10 / eye.z, knot = -1; for (const i of knots.at) { const d = Math.hypot(f[i][0] - p[0], f[i][1] - p[1]); if (d < best) { best = d; knot = i; } } if (knot >= 0) return { knot };
     const spot = closest(f, p); if (spot.off * eye.z > 9) return null; const n = knots.at.findLastIndex(i => i <= spot.k), a = knots.at.at(n), b = knots.at[(knots.at.indexOf(a) + 1) % knots.at.length]; return { side: [a, b], spot };
   }
-  /** The outline that a double click takes up: of an area among bowls, of an object with the foreground tool. */
+  /** The outline that a double click takes up: of an object with the foreground tool, else of an area among bowls. */
   function near(p) {
-    let best = 10 / eye.z, res = null; if (cups ? !LOOSE.includes(tool) && tool !== "level" : tool !== "front") return null;
-    for (const l of lines) if (cups ? l.bowl : l.front) { const { off } = closest(toFrame(l.p), p); if (off <= best) { best = off; res = l; } } return res;
+    let best = 10 / eye.z, res = null; const things = tool === "front"; if (!things && !(cups && (LOOSE.includes(tool) || tool === "level"))) return null;
+    for (const l of lines) if (things ? l.front : l.bowl) { const { off } = closest(toFrame(l.p), p); if (off <= best) { best = off; res = l; } } return res;
   }
   /** Moves some knots by [dx, dy]; the points between a moved and a resting knot follow in part. */
   function shifted(p, at, moved, [dx, dy]) {
@@ -357,7 +357,7 @@
     knots: "Тяни узел или сторону. Двойной щелчок по стороне добавит узел, Delete уберёт выбранный. Щелчок в стороне или Enter закончит.",
     wall: "Проведи стену внутри области, рукой или по точкам: снег по её сторонам ляжет отдельными горками. Enter закончит.", level: "Потяни область вверх или вниз: до этой высоты её засыплет снегом.",
     erase: "Проведи по лишним линиям или щёлкни по предмету. Ctrl и колесо меняют размер.", hand: "Тащи картинку. Колесо приближает. С любым инструментом то же делает зажатый пробел.", move: "Тащи картинку и крути колесо: так выбирают, что попадёт на обои." };
-  const WIPE_CUPS = "Проведи по лишней стене или щёлкни по области, чтобы убрать её. Ctrl и колесо меняют размер.";
+  const WIPE_CUPS = "Проведи по лишней стене или щёлкни по области или предмету, чтобы убрать. Ctrl и колесо меняют размер.";
   function cursor() { view.style.cursor = dragging ? "grabbing" : knots && !space ? stroke || mouse && hit(mouse) ? "move" : "default" : tool === "level" && !space ? "ns-resize" : space || tool === "hand" ? "grab" : tool === "move" ? "move" : tool === "erase" ? "none" : "crosshair"; }
   function pick(t) {
     finish(); knots = press = null; tool = t; stroke = null; const own = document.querySelector(`[data-tool=${t}]`).dataset.mode; if (own) mode(own === "cups"); for (const b of document.querySelectorAll("[data-tool]")) b.setAttribute("aria-pressed", b.dataset.tool === t); for (const o of $("options").children) o.hidden = !o.dataset.for.split(" ").includes(t);
@@ -379,7 +379,7 @@
     if (knots) { handle(p, twice); return; }
     if (twice && !chain?.parts.length) { const l = near(p); if (l) { chain = null; take(l); rebuild(); return; } }
     if (tool === "poly" || chain) { add(p, e); if (chain) chain.keys = e; show(); return; } if (tool === "level") { const b = grip(p); if (!b) { $("hint").textContent = lines.some(l => l.bowl) ? "Нажми внутри области и потяни вверх или вниз." : "Сначала отметь область (A)."; return; } stroke = { p: [p], was: lines, bowl: b, level: b.level, from: p }; show(); return; }
-    if (tool === "erase" && cups) { const r = +$("rubber").value / eye.z, b = holder(p), wall = lines.some(l => l.bowl && l.walls.some(w => erase(toFrame(w), p, p, r))); stroke = { p: [p], was: lines, only: b && !wall, doomed: new Set(b && !wall ? [b] : []) }; scrape(p, p); show(); return; }
+    if (tool === "erase" && cups) { const r = +$("rubber").value / eye.z, b = lines.filter(l => l.front && ShapeMap.inside(toFrame(l.p), ...p)).at(-1) ?? holder(p), wall = lines.some(l => l.bowl && l.walls.some(w => erase(toFrame(w), p, p, r))); stroke = { p: [p], was: lines, only: b && !wall, doomed: new Set(b && !wall ? [b] : []) }; scrape(p, p); show(); return; } // an object lies over the area, so it goes first
     if (tool === "erase") {
       // pressed on an object: it goes, and the lines behind it stay; but first the snow lines on it
       const r = +$("rubber").value / eye.z, under = lines.filter(l => l.front && ShapeMap.inside(toFrame(l.p), ...p)).at(-1), on = under ? new Set(lines.filter(l => above.has(l))) : null, only = under && ![...on].some(l => erase(toFrame(l.p), p, p, r));
