@@ -209,6 +209,7 @@ float4 WallPS(WallV i) : SV_Target
     float2 w = i.p + Origin; float h = max(i.k.z, 0.5), lean = 1 / sqrt(1 + i.k.w * i.k.w), d = (i.p.y - i.k.x) * lean, left = (i.k.y - i.p.y) * lean;
     float grit = hash((int2)w), lump = noise(w / 9), edge = d + (lump - 0.5) * 1.3 + (grit - 0.5) * 0.5;
     float a = smoothstep(-0.9, 0.7, edge) * smoothstep(-0.9, 0.7, left + (lump - 0.5) * 1.2) * min(1, h / 1.5) * Snow * (1 - front * 1.1);
+    d += 60 * smoothstep(2.5, 5, abs(i.k.w));                                                                  // snow against a wall or under an overhang is no open surface
     float deep = saturate(d / 30), under = 1 - smoothstep(0, min(8, h * 0.5), left), sky = exp(-max(d, 0) / 10);
     float lit = saturate(0.70 + clamp(i.k.w, -1.2, 1.2) * 0.30 * sky);                                         // light comes from the upper left
     float3 col = lerp(float3(0.74, 0.84, 0.95), 1, saturate(lit + 0.35 * sky)); col = lerp(col, float3(0.64, 0.76, 0.91), deep * 0.5 + under * 0.6);

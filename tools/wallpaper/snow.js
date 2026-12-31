@@ -11,6 +11,7 @@ const Snow = (() => {
     if (canvas.width !== map.w || canvas.height !== map.h) { canvas.width = map.w; canvas.height = map.h; }
     const g = canvas.getContext("2d", { willReadFrequently: true }), { w, h, ids } = map; g.clearRect(0, 0, w, h);
     for (const l of scene) {
+      const foot = (q, tall) => l.r === undefined ? q.bottom : Math.min(q.bottom, q.top + tall); // bare walls of a bowl are not lapped over yet
       const c = l.cols, H = c.map(q => q.most * sat(full * 1.5 - 0.5 * noise(q.x / 45, l.id))); let x0 = 1e9, x1 = 0, y0 = 1e9, y1 = 0;
       c.forEach((q, i) => { if (H[i] < 0.15) return; x0 = Math.min(x0, q.x - 3); x1 = Math.max(x1, q.x + 3); y0 = Math.min(y0, q.top - H[i] - 3); y1 = Math.max(y1, q.bottom + 8); });
       x0 = Math.max(0, Math.floor(x0)); y0 = Math.max(0, Math.floor(y0)); x1 = Math.min(w, Math.ceil(x1)); y1 = Math.min(h, Math.ceil(y1)); if (x1 <= x0 || y1 <= y0) continue;
@@ -18,11 +19,12 @@ const Snow = (() => {
       for (let x = x0; x < x1; x++) {
         const at = x + 0.5; while (k + 2 < c.length && c[k + 1].x <= at) k++; const a = c[k], b = c[k + 1]; if (at < a.x || at > b.x || H[k] + H[k + 1] < 0.3) continue;
         const t = (at - a.x) / Math.max(1e-3, b.x - a.x), tall = mix(H[k], H[k + 1], t), high = Math.max(tall, 0.5), surface = mix(a.top, b.top, t) - tall, slope = mix(lean[k], lean[k + 1], t), flat = 1 / Math.sqrt(1 + slope * slope);
-        const under = mix(a.bottom + Math.min(a.sag, H[k] * 0.28) * (0.75 + 0.25 * Math.sin(a.x * 0.23 + l.id)), b.bottom + Math.min(b.sag, H[k + 1] * 0.28) * (0.75 + 0.25 * Math.sin(b.x * 0.23 + l.id)), t);
+        const under = mix(foot(a, H[k]) + Math.min(a.sag, H[k] * 0.28) * (0.75 + 0.25 * Math.sin(a.x * 0.23 + l.id)), foot(b, H[k + 1]) + Math.min(b.sag, H[k + 1] * 0.28) * (0.75 + 0.25 * Math.sin(b.x * 0.23 + l.id)), t);
         for (let y = Math.max(y0, Math.floor(surface - 2)), last = Math.min(y1, Math.ceil(under + 2)); y < last; y++) {
-          if (ids[y * w + x] > l.id) continue; const d = (y + 0.5 - surface) * flat, left = (under - y - 0.5) * flat, grit = hash(x, y), lump = noise(x / 9, y / 9), edge = d + (lump - 0.5) * 1.3 + (grit - 0.5) * 0.5;
+          if (ids[y * w + x] > l.id) continue; let d = (y + 0.5 - surface) * flat; const left = (under - y - 0.5) * flat, grit = hash(x, y), lump = noise(x / 9, y / 9), edge = d + (lump - 0.5) * 1.3 + (grit - 0.5) * 0.5;
           let front = 0; for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) if (ids[Math.min(h - 1, Math.max(0, y + v)) * w + Math.min(w - 1, Math.max(0, x + u))] > l.id) front += (2 - Math.abs(u)) * (2 - Math.abs(v)) / 16;
           const alpha = (1 - front * 1.1) * step(-0.9, 0.7, edge) * step(-0.9, 0.7, left + (lump - 0.5) * 1.2) * Math.min(1, high / 1.5); if (alpha <= 0) continue;
+          d += 60 * step(2.5, 5, Math.abs(slope)); // snow against a wall or under an overhang is no open surface
           const sky = Math.exp(-Math.max(d, 0) / 10), white = sat(sat(0.70 + Math.min(1.2, Math.max(-1.2, slope)) * 0.30 * sky) + 0.35 * sky), low = sat(d / 30) * 0.5 + (1 - step(0, Math.min(8, high * 0.5), left)) * 0.6, dull = 0.97 + 0.04 * noise(x / 4, y / 4) + 0.012 * grit, rim = (1 - step(0.2, 1.6, edge)) * 0.55, mass = sat((high - 40) / 80) * sat((d - 14) / 40), layers = mass && mass * (0.65 * sat(d / 260) + 0.2 * step(0.1, 0.9, noise(x / 95, (y + 9 * Math.sin(x / 70)) / 17)));
           const o = ((y - y0) * W + x - x0) * 4, was = px[o + 3] / 255 * (1 - alpha), sum = alpha + was, shade = (v, deep, thin, dark) => mix(mix(mix(v, 1, white), deep, low) * mix(1, dark, layers) * dull, thin, rim) * 255, put = (q, v) => px[o + q] = (v * alpha + px[o + q] * was) / sum;
           put(0, shade(0.74, 0.64, 0.60, 0.80)); put(1, shade(0.84, 0.76, 0.72, 0.87)); put(2, shade(0.95, 0.91, 0.87, 0.95)); px[o + 3] = sum * 255;
