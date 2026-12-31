@@ -39,7 +39,7 @@ try
     }
 }
 finally { browser.Kill(true); browser.WaitForExit(5000); try { Directory.Delete(profile, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
-if (end != "") { Console.WriteLine("FAIL page: " + end); failed++; } if (cases != (part == "maps" ? 6 : part == "pictures" ? 4 : 10)) { Console.WriteLine($"FAIL only {cases} cases"); failed++; }
+if (end != "") { Console.WriteLine("FAIL page: " + end); failed++; } if (cases != (part == "maps" ? 10 : part == "pictures" ? 4 : 14)) { Console.WriteLine($"FAIL only {cases} cases"); failed++; }
 Console.WriteLine(failed == 0 ? $"all {cases} fine" : $"{failed} failed"); return failed == 0 ? 0 : 1;
 
 void Check(JsonElement c)
@@ -66,7 +66,7 @@ void Check(JsonElement c)
         if (i != s.Count) wrong.Add($"{i} columns foreseen, {s.Count} real"); if (worst > 0.25f) wrong.Add($"snow differs by {worst}");
         if (c.TryGetProperty("least", out var least) && snowy < least.GetInt32()) wrong.Add($"only {snowy} ledges"); if (c.TryGetProperty("most", out var most) && snowy > most.GetInt32()) wrong.Add($"{snowy} ledges");
         if (c.TryGetProperty("busy", out var busy) && !busy.GetBoolean()) wrong.Add("not called busy");
-        if (name == "empty" ? s.Count > 0 || m.Kinds.Length > 0 : name != "grass" && s.Count == 0) wrong.Add("snow count");
+        if (name == "empty" ? s.Count > 0 || m.Kinds.Length > 0 : name == "bare" ? s.Count > 0 : name != "grass" && s.Count == 0) wrong.Add("snow count");
     }
     if (wrong.Count > 0) failed++; Console.WriteLine($"{(wrong.Count == 0 ? "ok  " : "FAIL")} {name}: {m?.Kinds.Length} shapes, snow on {snowy} ledges, differs by {worst:0.000} px {string.Join("; ", wrong)}");
 }

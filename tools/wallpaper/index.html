@@ -10,10 +10,35 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body class="empty">
+<header id="bar">
+  <button id="other" type="button" title="Ctrl+O"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19V5h6l2 3h10v11z"/></svg>Открыть</button>
+  <button id="undo" type="button" class="icon" title="Отменить (Ctrl+Z)" aria-label="Отменить"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5L4 9l4 4M4 9h10a5.5 5.5 0 010 11h-4"/></svg></button>
+  <button id="redo" type="button" class="icon" title="Вернуть (Ctrl+Shift+Z)" aria-label="Вернуть"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 5l4 4-4 4M20 9H10a5.5 5.5 0 000 11h4"/></svg></button>
+  <div id="options">
+    <label data-for="pen" title="Насколько крепко линия липнет к контуру. Ctrl и колесо меняют, Alt отключает на время">Магнит<input id="magnet" type="range" min="0" max="100" value="60"></label>
+    <label data-for="pen front" title="Гасит дрожь руки">Плавность<input id="smooth" type="range" min="0" max="100" value="40"></label>
+    <label class="check" data-for="poly front" title="M. Линия сама ложится на контур картинки. Alt переключает на время"><input id="hold" type="checkbox" checked>С магнитом</label>
+    <label data-for="erase" title="Ctrl и колесо мыши">Размер<input id="rubber" type="range" min="8" max="120" value="28"></label>
+    <button data-for="erase" id="clear" type="button">Стереть всё</button>
+    <label data-for="move">Масштаб картинки на холсте<input id="zoom" type="range" min="0" max="100" value="0"></label>
+    <span data-for="line hand"></span>
+  </div>
+  <button id="save" class="main" type="button" title="Ctrl+S">Скачать обои</button>
+</header>
+
+<nav id="tools" aria-label="Инструменты">
+  <button type="button" data-tool="pen" aria-pressed="false" title="Карандаш (B)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19zM13.5 6.500l4 4"/></svg><span>Карандаш</span><kbd>B</kbd></button>
+  <button type="button" data-tool="line" aria-pressed="false" title="Прямая (L)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18L18 6"/><circle cx="4.5" cy="19.5" r="2"/><circle cx="19.5" cy="4.5" r="2"/></svg><span>Прямая</span><kbd>L</kbd></button>
+  <button type="button" data-tool="poly" aria-pressed="false" title="Ломаная по точкам (P)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.6 16.3L8.4 8.7M10.6 8.600l3.8 5M16.6 13.400l3-6.8"/><circle cx="3.8" cy="18" r="1.9"/><circle cx="9.3" cy="7" r="1.9"/><circle cx="15.7" cy="15" r="1.9"/><circle cx="20.3" cy="5" r="1.9"/></svg><span>Ломаная</span><kbd>P</kbd></button>
+  <button type="button" data-tool="front" aria-pressed="false" title="Передний план: снег уходит за обведённый предмет (O)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 17h4M18 17h4"/><path d="M8 21V9l4-6 4 6v12z" fill="currentColor" fill-opacity=".25"/></svg><span>Передний план</span><kbd>O</kbd></button>
+  <button type="button" data-tool="erase" aria-pressed="false" title="Ластик (E)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 20l-4.5-4.500a1.5 1.5 0 010-2L13 4l7.5 7.500L12 20zM8.5 8.500l7.5 7.500M8 20h12"/></svg><span>Ластик</span><kbd>E</kbd></button>
+  <button type="button" data-tool="hand" aria-pressed="false" title="Рука (H)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 12V6a1.5 1.5 0 013 0v5-7a1.5 1.5 0 013 0v7-5.500a1.5 1.5 0 013 0V13v-3a1.5 1.5 0 013 0v5c0 4-2.5 6.5-6 6.5-3 0-4.5-1-6-3.500l-3.5-5.500c-.8-1.5 1-2.5 2-1.500z"/></svg><span>Рука</span><kbd>H</kbd></button>
+  <button type="button" data-tool="move" aria-pressed="false" title="Кадр (C)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2v16h16M2 6h16v16"/></svg><span>Кадр</span><kbd>C</kbd></button>
+</nav>
+
 <main id="stage">
   <canvas id="view" aria-label="Обои с поверхностями для снега"></canvas>
-  <p id="hint" role="status"></p>
-  <div id="zoomer"><button id="fit" type="button">Показать целиком</button></div>
+  <button id="fold" type="button" aria-expanded="true" aria-controls="panel" title="Свернуть панель (\)" aria-label="Свернуть панель (\)"><svg viewBox="0 0 12 24" width="12" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7l4 5-4 5"/></svg></button>
 </main>
 
 <section id="start">
@@ -25,34 +50,24 @@
 
 <aside id="panel">
   <section>
+    <h2>Поверхности</h2>
+    <button id="find" type="button" title="F">Найти автоматически</button>
+    <div class="ends"><span>только явные</span><input id="more" type="range" min="1" max="5" value="3" aria-label="Сколько поверхностей искать"><span>побольше</span></div>
+    <p id="found" class="note" role="status" hidden></p>
+    <label class="check"><input id="lines" type="checkbox" checked>Показывать линии</label>
+    <label class="check" title="S"><input id="snow" type="checkbox">Показать со снегом</label>
+    <p id="count" class="quiet"></p>
+  </section>
+  <section>
     <h2>Монитор</h2>
     <label for="size">Разрешение, для которого готовим обои</label>
     <select id="size"></select>
     <div id="own" class="row" hidden><input id="wide" type="number" min="320" max="7680" aria-label="Ширина"><span>×</span><input id="high" type="number" min="240" max="4320" aria-label="Высота"></div>
     <p id="screen" class="quiet"></p>
-    <label for="zoom">Масштаб картинки в кадре</label>
-    <input id="zoom" type="range" min="0" max="100" value="0">
     <p id="soft" class="note" hidden></p>
   </section>
   <section>
-    <h2>Поверхности</h2>
-    <button id="find" class="main" type="button">Найти поверхности</button>
-    <div class="ends"><span>только явные</span><input id="more" type="range" min="1" max="5" value="3" aria-label="Сколько поверхностей искать"><span>побольше</span></div>
-    <p id="found" class="note" role="status" hidden></p>
-    <div id="tools" role="radiogroup" aria-label="Инструмент">
-      <button type="button" data-tool="pen" title="B">Карандаш</button><button type="button" data-tool="line" title="L">Прямая</button><button type="button" data-tool="erase" title="E">Ластик</button><button type="button" data-tool="move" title="V">Двигать кадр</button>
-    </div>
-    <label class="check"><input id="stick" type="checkbox" checked>Линия прилипает к контуру</label>
-    <label class="slide" for="rubber">Ластик<input id="rubber" type="range" min="8" max="120" value="28"></label>
-    <div class="row"><button id="undo" type="button" title="Ctrl+Z">Отменить</button><button id="redo" type="button" title="Ctrl+Y">Вернуть</button><button id="clear" type="button">Стереть всё</button></div>
-  </section>
-  <section>
-    <h2>Показать</h2>
-    <div class="row"><label class="check"><input id="lines" type="checkbox" checked>Линии</label><label class="check"><input id="snow" type="checkbox">Снег</label></div>
-    <p id="count" class="quiet"></p>
-  </section>
-  <section>
-    <button id="save" class="main big" type="button">Скачать обои</button>
+    <h2>Готовые обои</h2>
     <p id="saved" class="note" role="status" hidden></p>
     <details id="how">
       <summary>Как поставить на рабочий стол</summary>
@@ -65,10 +80,37 @@
       <p>В меню снежинки должен быть включён «Снег на обоях». Он растёт постепенно, дай ему пару минут.</p>
       <p>Не пересохраняй файл в редакторе и не пересылай через мессенджер как фото: карта поверхностей может потеряться.</p>
     </details>
-    <button id="other" type="button">Другая картинка</button>
     <p class="quiet">Картинка не покидает компьютер.</p>
   </section>
 </aside>
+
+<footer id="status">
+  <p id="hint" role="status"></p>
+  <button id="keys" type="button" title="?">Клавиши</button>
+  <button id="farther" type="button" class="icon" title="Отдалить (−)" aria-label="Отдалить">−</button>
+  <button id="hundred" type="button" title="Настоящий размер (1)"><span id="percent">100 %</span></button>
+  <button id="closer" type="button" class="icon" title="Приблизить (+)" aria-label="Приблизить">+</button>
+  <button id="fit" type="button" title="0">Целиком</button>
+</footer>
+
+<dialog id="help" aria-labelledby="helped">
+  <h2 id="helped">Клавиши и мышь</h2>
+  <dl>
+    <dt><kbd>B</kbd> <kbd>L</kbd> <kbd>P</kbd> <kbd>O</kbd> <kbd>E</kbd> <kbd>H</kbd> <kbd>C</kbd></dt><dd>карандаш, прямая, ломаная, передний план, ластик, рука, кадр</dd>
+    <dt><kbd>Alt</kbd></dt><dd>рисовать без магнита, пока зажат</dd>
+    <dt><kbd>Shift</kbd></dt><dd>у прямой и ломаной: ровно или под 45°, у карандаша: прямая</dd>
+    <dt><kbd>Ctrl</kbd> + колесо</dt><dd>размер ластика, сила магнита карандаша</dd>
+    <dt><kbd>Enter</kbd> <kbd>Backspace</kbd> <kbd>M</kbd></dt><dd>по точкам: закончить, убрать точку, магнит</dd>
+    <dt><kbd>Esc</kbd></dt><dd>бросить начатую линию</dd>
+    <dt><kbd>Ctrl</kbd> + <kbd>Z</kbd></dt><dd>отменить, с Shift вернуть</dd>
+    <dt><kbd>Пробел</kbd> или правая кнопка</dt><dd>двигать картинку</dd>
+    <dt>Колесо, <kbd>+</kbd> <kbd>−</kbd></dt><dd>приблизить, отдалить</dd>
+    <dt><kbd>0</kbd> <kbd>1</kbd></dt><dd>показать целиком, настоящий размер</dd>
+    <dt><kbd>F</kbd> <kbd>S</kbd> <kbd>\</kbd></dt><dd>найти поверхности, показать снег, свернуть панель</dd>
+    <dt><kbd>Ctrl</kbd> + <kbd>O</kbd>, <kbd>Ctrl</kbd> + <kbd>S</kbd></dt><dd>открыть картинку, скачать обои</dd>
+  </dl>
+  <form method="dialog"><button class="main">Понятно</button></form>
+</dialog>
 <div id="drop" hidden>Отпускай, поймаю</div>
 <input id="file" type="file" accept="image/*" hidden>
 <script src="map.js"></script>

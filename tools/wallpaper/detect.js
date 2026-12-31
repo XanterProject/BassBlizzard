@@ -118,25 +118,93 @@ const Contours = (() => {
     return p.filter((_, i) => keep[i]);
   }
 
-  /** Moves a one-way line onto the best contour within `reach` pixels; stays where it was if there is none. */
-  function snap(a, line, reach) {
+  /** Moves a one-way line onto the best contour within `reach` pixels; stays where it was if there is none.
+      grip: how much a contour outweighs the hand, 1 is even. free(x): true where the line must stay as drawn. */
+  function snap(a, line, reach, grip = 1, free = null) {
     const run = ShapeMap.runs(line.map(([x, y]) => [x * a.k, y * a.k]), a.w, a.h); if (run.length !== 1 || run[0].y.length < 6) return line;
     const r = run[0], n = r.y.length, R = Math.max(2, Math.round(reach * a.k)), S = 2 * R + 1, back = new Int8Array(n * S); let cost = new Float32Array(S);
     const own = new Float32Array(n); { const p = line[0][0] <= line.at(-1)[0] ? line : line.slice().reverse(); let k = 0; for (let i = 0; i < n; i++) { const x = (r.x + i + 0.5) / a.k; while (k + 2 < p.length && p[k + 1][0] < x) k++; const t = p[k + 1][0] > p[k][0] ? clamp((x - p[k][0]) / (p[k + 1][0] - p[k][0]), 0, 1) : 0; own[i] = (p[k][1] + (p[k + 1][1] - p[k][1]) * t) * a.k; } }
-    const pull = (i, o) => { const y = Math.round(own[i] - 0.5) + o; return y > 0 && y < a.h - 1 ? Math.min(1, a.up[y * a.w + r.x + i] / a.strong) : 0; };
+    const loose = Array.from({ length: n }, (_, i) => !!free && free((r.x + i + 0.5) / a.k)), held = loose.filter(v => !v).length; if (!held) return line;
+    const pull = (i, o) => { if (loose[i]) return 0; const y = Math.round(own[i] - 0.5) + o; return y > 0 && y < a.h - 1 ? Math.min(1, a.up[y * a.w + r.x + i] / a.strong) : 0; };
     for (let i = 0; i < n; i++) {
       const now = new Float32Array(S);
       for (let s = 0; s < S; s++) {
         const o = s - R, shift = Math.round(own[i] - 0.5) - (i ? Math.round(own[i - 1] - 0.5) : 0); let best = 1e9, from = s;
         if (!i) best = 0; else for (let q = Math.max(0, s - 3); q <= Math.min(S - 1, s + 3); q++) { const bend = Math.abs(o + shift - (q - R)), move = Math.min(bend, Math.abs(s - q)), c = cost[q] + 0.5 * move; if (c < best) { best = c; from = q; } }
-        now[s] = best - pull(i, o) + 0.12 * (o / R) ** 2; back[i * S + s] = from;
+        now[s] = best - grip * pull(i, o) + (loose[i] ? 2 : 0.12) * (o / R) ** 2; back[i * S + s] = from;
       }
       cost = now;
     }
     let s = 0; for (let q = 1; q < S; q++) if (cost[q] < cost[s]) s = q; const y = new Array(n); let hold = 0;
-    for (let i = n - 1; i >= 0; i--) { const m = Math.round(own[i] - 0.5) + s - R, p = m * a.w + r.x + i, d = m > 0 && m < a.h - 1 ? 2 * a.up[p] - a.up[p - a.w] - a.up[p + a.w] : 0; hold += pull(i, s - R); y[i] = m + 0.5 + (d > 0.5 ? clamp((a.up[p + a.w] - a.up[p - a.w]) / (2 * d), -0.5, 0.5) : 0); s = back[i * S + s]; }
-    if (hold / n < 0.22) return line; return simple(soft(y, 2).map((v, i) => [(r.x + i + 0.5) / a.k, v / a.k]), 0.4);
+    for (let i = n - 1; i >= 0; i--) { const m = Math.round(own[i] - 0.5) + s - R, p = m * a.w + r.x + i, d = m > 0 && m < a.h - 1 ? 2 * a.up[p] - a.up[p - a.w] - a.up[p + a.w] : 0; hold += pull(i, s - R); y[i] = loose[i] ? own[i] + s - R : m + 0.5 + (d > 0.5 ? clamp((a.up[p + a.w] - a.up[p - a.w]) / (2 * d), -0.5, 0.5) : 0); s = back[i * S + s]; }
+    if (hold / held < 0.22 / grip) return line; return simple(soft(y, 2).map((v, i) => [(r.x + i + 0.5) / a.k, v / a.k]), 0.4);
   }
 
-  return { analyse, find, snap, simple, soft };
+  /** How much a pixel looks like an edge, 0 to 1. Faint edges count too, but only along their crest. */
+  function crest(a, x, y) { if (y < 1 || y > a.h - 2) return 0; const i = y * a.w + x, v = a.up[i], full = v > 0.5 * a.all[i] ? a.all[i] : v; return full / (full + 0.3 * a.strong) * (v >= a.up[i - a.w] && v >= a.up[i + a.w] ? 1 : 0.55); }
+
+  /** The point moved up or down onto an edge if there is one within `reach` pixels. */
+  function touch(a, [px, py], reach) {
+    const x = clamp(Math.floor(px * a.k), 0, a.w - 1), y = Math.floor(py * a.k), r = Math.max(2, Math.round(reach * a.k)); let best = 0.45, at = -1;
+    for (let o = -r; o <= r; o++) { const v = crest(a, x, y + o) - 0.3 * Math.abs(o) / r; if (v > best) { best = v; at = y + o; } } return at < 0 ? [px, py] : [px, (at + 0.5) / a.k];
+  }
+
+  /** The best way along the edges from one point to another. Unlike snap() it may go far around the straight line. */
+  function route(a, from, to) {
+    const back = from[0] > to[0], [p, q] = back ? [to, from] : [from, to], x0 = clamp(Math.floor(p[0] * a.k), 0, a.w - 1), x1 = clamp(Math.floor(q[0] * a.k), 0, a.w - 1), n = x1 - x0 + 1, rise = (q[1] - p[1]) * a.k; if (n < 6 || Math.abs(rise) > n * 2.5) return [from, to];
+    const R = clamp(Math.round(Math.min(n * 0.5, 130000 / n)), 6, 160), S = 2 * R + 1, own = Array.from({ length: n }, (_, i) => Math.round(p[1] * a.k - 0.5 + rise * i / (n - 1))), prev = new Uint8Array(n * S); let cost = new Float32Array(S).fill(1e9); cost[R] = 0;
+    for (let i = 1; i < n; i++) {
+      const now = new Float32Array(S), lean = own[i] - own[i - 1]; // a steep step costs much more than a sloping one: that is how the way would jump to another edge
+      for (let s = 0; s < S; s++) { let best = 1e9, by = s; for (let t = Math.max(0, s - 3); t <= Math.min(S - 1, s + 3); t++) { const m = Math.abs(s - t + lean), c = cost[t] + 0.05 * m + 0.7 * Math.max(0, m - 1); if (c < best) { best = c; by = t; } } now[s] = best + 1 - crest(a, x0 + i, own[i] + s - R) + 0.1 * ((s - R) / R) ** 2; prev[i * S + s] = by; }
+      cost = now;
+    }
+    const y = new Array(n); for (let i = n - 1, s = R; i >= 0; i--) { y[i] = own[i] + s - R + 0.5; s = prev[i * S + s]; }
+    const l = simple(soft(y, 2).map((v, i) => [(x0 + i + 0.5) / a.k, v / a.k]).filter(([x]) => x > p[0] && x < q[0]), 0.4), res = [p, ...l, q]; return back ? res.reverse() : res;
+  }
+
+  /** Pulls a stroke of any shape onto the edges beside it, as snap() does with one-way lines. Points are [x, y, free]; free ones stay. round: how far the tremble is evened out. */
+  function hug(a, line, reach, grip, round) {
+    const q = [], step = 2 / a.k; let left = 0; // points at even distances
+    for (let i = 1; i < line.length; i++) { const [x0, y0] = line[i - 1], [x1, y1, free] = line[i], len = Math.hypot(x1 - x0, y1 - y0); let t = left; for (; t < len; t += step) q.push([x0 + (x1 - x0) * t / len, y0 + (y1 - y0) * t / len, free]); left = t - len; }
+    q.push(line.at(-1)); const n = q.length; if (n < 6) return line.map(p => [p[0], p[1]]);
+    const even = Math.round(round / step), xs = soft(q.map(p => p[0]), even).map(v => v * a.k), ys = soft(q.map(p => p[1]), even).map(v => v * a.k), pts = xs.map((x, i) => [x / a.k, ys[i] / a.k]); if (!reach) return simple(pts, 0.4);
+    const R = Math.max(2, Math.round(reach * a.k)), S = 2 * R + 1, back = new Uint8Array(n * S), pull = new Float32Array(n * S), nx = [], ny = [];
+    for (let i = 0; i < n; i++) {
+      const b = Math.max(0, i - 4), e = Math.min(n - 1, i + 4), dx = xs[e] - xs[b], dy = ys[e] - ys[b], l = Math.hypot(dx, dy) || 1; nx.push(-dy / l); ny.push(dx / l); if (q[i][2]) continue;
+      for (let s = 0; s < S; s++) { const x = Math.floor(xs[i] + nx[i] * (s - R)), y = Math.floor(ys[i] + ny[i] * (s - R)); if (x > 0 && y > 0 && x < a.w - 1 && y < a.h - 1) { const v = a.all[y * a.w + x]; pull[i * S + s] = v / (v + 0.3 * a.strong); } } // faint sides of an object count too
+    }
+    let cost = new Float32Array(S);
+    for (let i = 0; i < n; i++) {
+      const now = new Float32Array(S), far = q[i][2] ? 2 : 0.12;
+      for (let s = 0; s < S; s++) { let best = i ? 1e9 : 0, from = s; if (i) for (let t = Math.max(0, s - 2); t <= Math.min(S - 1, s + 2); t++) { const c = cost[t] + 0.25 * Math.abs(s - t); if (c < best) { best = c; from = t; } } now[s] = best - grip * pull[i * S + s] + far * ((s - R) / R) ** 2; back[i * S + s] = from; }
+      cost = now;
+    }
+    let s = 0; for (let t = 1; t < S; t++) if (cost[t] < cost[s]) s = t; const off = new Array(n); let hold = 0; for (let i = n - 1; i >= 0; i--) { off[i] = s - R; hold += pull[i * S + s]; s = back[i * S + s]; }
+    if (hold / n < 0.22 / grip) return simple(pts, 0.4); const o = soft(off, 2); return simple(pts.map(([x, y], i) => [x + nx[i] * o[i] / a.k, y + ny[i] * o[i] / a.k]), 0.4);
+  }
+
+  /** The way along the edges between two points of an outline. Like route(), but in any direction, so upright sides count as well. */
+  function skirt(a, from, to) {
+    const turn = Math.abs(to[1] - from[1]) > Math.abs(to[0] - from[0]), u = turn ? 1 : 0, v = 1 - u, back = from[u] > to[u], [p, q] = back ? [to, from] : [from, to], long = turn ? a.h : a.w, wide = turn ? a.w : a.h;
+    const x0 = clamp(Math.floor(p[u] * a.k), 0, long - 1), n = clamp(Math.floor(q[u] * a.k), 0, long - 1) - x0 + 1; if (n < 5) return [from, to];
+    const R = clamp(Math.round(n * 0.4), 4, 80), S = 2 * R + 1, rise = (q[v] - p[v]) * a.k, own = Array.from({ length: n }, (_, i) => Math.round(p[v] * a.k - 0.5 + rise * i / (n - 1))), dv = turn ? 1 : a.w, prev = new Uint8Array(n * S);
+    const edge = (x, y) => { if (y < 1 || y > wide - 2) return 0; const i = turn ? x * a.w + y : y * a.w + x, s = a.all[i], across = turn ? Math.sqrt(Math.max(0, s * s - a.up[i] ** 2)) : a.up[i], t = across > 0.5 * s ? s : across; return t / (t + 0.3 * a.strong) * (s >= a.all[i - dv] && s >= a.all[i + dv] ? 1 : 0.55); };
+    let cost = new Float32Array(S).fill(1e9); cost[R] = 0;
+    for (let i = 1; i < n; i++) {
+      const now = new Float32Array(S), lean = own[i] - own[i - 1];
+      for (let s = 0; s < S; s++) { let best = 1e9, by = s; for (let t = Math.max(0, s - 3); t <= Math.min(S - 1, s + 3); t++) { const m = Math.abs(s - t + lean), c = cost[t] + 0.1 * m + 0.6 * Math.max(0, m - 1); if (c < best) { best = c; by = t; } } now[s] = best + 1 - edge(x0 + i, own[i] + s - R) + 0.25 * ((s - R) / R) ** 2; prev[i * S + s] = by; }
+      cost = now;
+    }
+    const y = new Array(n); for (let i = n - 1, s = R; i >= 0; i--) { y[i] = own[i] + s - R + 0.5; s = prev[i * S + s]; }
+    const l = soft(y, 1).map((t, i) => [(x0 + i + 0.5) / a.k, t / a.k]).filter(([x]) => x > p[u] && x < q[u]).map(([x, t]) => turn ? [t, x] : [x, t]), res = simple([p, ...l, q], 0.4); return back ? res.reverse() : res;
+  }
+
+  /** The point moved onto an edge of any direction within `reach` pixels, if there is one. */
+  function nudge(a, [px, py], reach) {
+    const x = Math.floor(px * a.k), y = Math.floor(py * a.k), r = Math.max(2, Math.round(reach * a.k)); let best = 0.45, at = null;
+    for (let v = -r; v <= r; v++) for (let u = -r; u <= r; u++) { const X = x + u, Y = y + v, d = Math.hypot(u, v); if (d > r || X < 1 || Y < 1 || X > a.w - 2 || Y > a.h - 2) continue; const s = a.all[Y * a.w + X], c = s / (s + 0.3 * a.strong) - 0.35 * d / r; if (c > best) { best = c; at = [(X + 0.5) / a.k, (Y + 0.5) / a.k]; } }
+    return at ?? [px, py];
+  }
+
+  return { hug, skirt, nudge, analyse, find, snap, touch, route, simple, soft };
 })();
