@@ -8,7 +8,7 @@ public sealed record Ledge(byte Id, int X, List<int> Y);
 public sealed class WallScene
 {
     public const int Step = 3; public const float Tallest = 30;
-    const int Reach = 4, Shortest = 36, Overhead = 60, Gap = 8, Hollow = 40; // Hollow: the least depth of one that fills up
+    const int Reach = 4, Shortest = 36, Overhead = 60, Gap = 8, Lip = 6, Hollow = 40; // Hollow: the least depth of one that fills up
 
     public readonly ShapeMap Map; public readonly Rectangle Place; // the monitor in desktop pixels; everything else here is in its own pixels
     /// <summary>Columns of all ledges, back to front: Top is the smoothed line the snow stands on, Bottom the real edge, Sag how far it may hang over it.</summary>
@@ -46,6 +46,9 @@ public sealed class WallScene
         return a >= 0 && Map.Ids[l.Y[0] * Map.Width + a] > l.Id || b < Map.Width && Map.Ids[l.Y[^1] * Map.Width + b] > l.Id;
     }
 
+    /// <summary>The ledge goes on behind an object of the foreground at this end. Its outline is drawn by hand and may be lower than the snow.</summary>
+    bool Behind(Ledge l, int i, int way) { int x = l.X + i + way; return x >= 0 && x < Map.Width && Map.Ids[l.Y[i] * Map.Width + x] is var v && v > l.Id && Map.Kinds[v - 1] == "foreground"; }
+
     int Slot(float x) => Math.Clamp((int)(x / Step), 0, Map.Width / Step);
     /// <summary>All columns standing at x.</summary>
     public ReadOnlySpan<int> At(float x) { if (x < 0 || x >= Map.Width) return []; int s = Slot(x); return _items.AsSpan(_start[s], _start[s + 1] - _start[s]); }
@@ -75,7 +78,26 @@ public sealed class WallScene
             for (int k = 0; k < next.Count; k++) next[k].Y.Add(edges[x][k]);
             (last, next) = (next, last);
         }
-        return all;
+        return Weld(map, all);
+    }
+
+    /// <summary>A line that passes behind an object of the foreground is one ledge: its hidden part runs straight from piece to piece.</summary>
+    static List<Ledge> Weld(ShapeMap map, List<Ledge> all)
+    {
+        if (!map.Kinds.Contains("foreground")) return all; int w = map.Width; bool Front(int x, int y) => map.Ids[y * w + x] is var v && v > 0 && map.Kinds[v - 1] == "foreground";
+        var res = new List<Ledge>(); var open = new List<Ledge>(); // all is in order of X
+        foreach (var l in all)
+        {
+            if (map.Kinds[l.Id - 1] == "foreground" || l.Y.Count < 4) { res.Add(l); continue; } Ledge? best = null; double least = double.MaxValue;
+            foreach (var a in open)
+            {
+                int end = a.X + a.Y.Count, gap = l.X - end; if (a.Id != l.Id || gap < 1) continue; int y0 = a.Y[^1], y1 = l.Y[0]; double off = Math.Abs(y1 - y0); if (off > 6 + gap * 0.5 || off + gap >= least) continue;
+                bool hidden = true; for (int k = 0; hidden && k < gap; k++) { int x = end + k, y = y0 + (y1 - y0) * (k + 1) / (gap + 1); hidden = Front(x, y) && map.Ids[y * w + x] > l.Id; } if (hidden) { best = a; least = off + gap; }
+            }
+            if (best == null) { res.Add(l); open.Add(l); continue; }
+            int from = best.Y[^1], to = l.Y[0], n = l.X - best.X - best.Y.Count; for (int k = 0; k < n; k++) best.Y.Add(from + (to - from) * (k + 1) / (n + 1)); best.Y.AddRange(l.Y);
+        }
+        return res;
     }
 
     /// <summary>Works out the depth along one ledge and adds its columns. False if it stays bare.</summary>
@@ -84,27 +106,30 @@ public sealed class WallScene
         int n = l.Y.Count, w = Map.Width, h = Map.Height; var ids = Map.Ids; var body = new int[n]; var room = new float[n];
         for (int i = 0; i < n; i++)
         {
-            int x = l.X + i, y = l.Y[i], k = 1; while (k < 16 && y + k < h && ids[(y + k) * w + x] == l.Id) k++; body[i] = y + k >= h ? 16 : k;
+            int x = l.X + i, y = l.Y[i], k = 1; while (k < 16 && y + k < h && ids[(y + k) * w + x] == l.Id) k++; body[i] = y + k >= h || ids[y * w + x] != l.Id ? 16 : k; // hidden parts are as thick as any
             k = 1; while (k < Overhead && y - k >= 0 && ids[(y - k) * w + x] != l.Id) k++; room[i] = k == Overhead || y - k < 0 ? Tallest : (k - 1) * 0.55f;
         }
         if (_marked != null) for (int i = 0; i < n; i++) if (_marked[(l.Y[i] - 1) * w + l.X + i] > l.Id) room[i] = 0;
         int thick = body.Order().ElementAt(n / 2); bool cut = n < Shortest + (thick < 14 ? 28 : 0); if (cut && (thick < 10 || !Cut(l))) return false; // slices of a glitch are thin and short
         var line = Smooth(l.Y.Select(y => (float)y).ToArray(), 8); var deep = new float[n]; uint seed = (uint)(l.X * 31 + l.Y[0] * 17 + l.Id);
-        float left = End(l, 0, -1), right = End(l, n - 1, 1);
+        bool behindL = Behind(l, 0, -1), behindR = Behind(l, n - 1, 1); float left = behindL ? 0 : End(l, 0, -1), right = behindR ? 0 : End(l, n - 1, 1); int size = behindL || behindR ? Math.Max(n, 160) : cut ? Math.Max(n, 100) : n;
         for (int i = 0; i < n; i++)
         {
             float slope = MathF.Abs(line[Math.Min(n - 1, i + 5)] - line[Math.Max(0, i - 5)]) / Math.Max(1, Math.Min(n - 1, i + 5) - Math.Max(0, i - 5));
             float round = Math.Min(Round(i, left), Round(n - 1 - i, right)), x = l.X + i;
             float bumps = 0.80f + 0.12f * MathF.Sin(x * 0.021f + seed) + 0.08f * MathF.Sin(x * 0.053f + seed * 2.3f);
-            deep[i] = Math.Min(Math.Min(Tallest, 5 + (cut ? Math.Max(n, 100) : n) * 0.12f) * bumps * Math.Clamp(1.25f - slope * 0.95f, 0, 1) * round * Math.Clamp((body[i] - 1) / 6f, 0, 1), room[i]);
+            deep[i] = Math.Min(Math.Min(Tallest, 5 + size * 0.12f) * bumps * Math.Clamp(1.25f - slope * 0.95f, 0, 1) * round * Math.Clamp((body[i] - 1) / 6f, 0, 1), room[i]);
         }
         deep = Smooth(Smooth(deep, 5), 5); var pools = Fill(l); if (deep.Max() < 2 && pools.Count == 0) return false;
-        void Column(int i, float x)
+        // an object hides all snow behind it, even where its outline is lower than the snow: only a small rounded edge reaches in
+        var away = new int[n]; bool Seen(int i) => ids[l.Y[i] * w + l.X + i] == l.Id; for (int i = 0, d = 99; i < n; i++) away[i] = d = Seen(i) ? 0 : d + 1; for (int i = n - 1, d = 99; i >= 0; i--) away[i] = Math.Min(away[i], d = Seen(i) ? 0 : d + 1);
+        void Column(int i, float x, float part = 1)
         {
+            if (away[i] > 0) part = away[i] >= Lip ? 0 : MathF.Sqrt(1 - away[i] * away[i] / (float)(Lip * Lip));
             float low = l.Y[i]; for (int k = Math.Max(0, i - 1); k <= Math.Min(n - 1, i + 1); k++) low = Math.Max(low, l.Y[k]);
             bool cup = pools.Exists(p => p.Cup); float cover = cup || deep[i] < 0.05f ? 0 : Math.Min(deep[i], room[i]), most = cover; int pool = -1; // the walls of a cup stay bare until the heap reaches them
             foreach (var p in pools) if (x > p.L && x < p.R) { float full = Math.Min(line[i] - p.Surface(x), Free(l.X + i, l.Y[i], l.Id)); if (full > most) { most = full; pool = p.Id; } }
-            to.Add((x, line[i], low, most, Math.Min(4, body[i] * 0.5f), l.Id, chain, cover, pool));
+            to.Add((x, line[i], low, most * part, Math.Min(4, body[i] * 0.5f), l.Id, chain, cover * part, pool));
         }
         // a hollow gets wider above the ends of the ledge, where its walls are too steep for one
         List<(float, float, float, float, float, byte, int, float, int)> Wall(int i, int way)
@@ -119,9 +144,10 @@ public sealed class WallScene
             return res;
         }
         var before = Wall(0, -1); var after = Wall(n - 1, 1); before.Reverse(); to.AddRange(before);
-        if (left == 0 && before.Count == 0) Column(0, l.X - 2); // a little behind the wall; the shape in front covers it
+        if (behindL && before.Count == 0) { Column(0, l.X - 6, 0); Column(0, l.X - 3, 0.87f); } // runs out behind the object
+        else if (left == 0 && before.Count == 0) Column(0, l.X - 2); // a little behind the wall; the shape in front covers it
         Column(0, l.X); for (int x = (l.X / Step + 1) * Step + Step / 2; x < l.X + n - 1; x += Step) Column(x - l.X, x + 0.5f);
-        Column(n - 1, l.X + n); if (right == 0 && after.Count == 0) Column(n - 1, l.X + n + 2); to.AddRange(after);
+        Column(n - 1, l.X + n); if (behindR && after.Count == 0) { Column(n - 1, l.X + n + 3, 0.87f); Column(n - 1, l.X + n + 6, 0); } else if (right == 0 && after.Count == 0) Column(n - 1, l.X + n + 2); to.AddRange(after);
         return true;
     }
 

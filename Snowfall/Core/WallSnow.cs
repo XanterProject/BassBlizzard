@@ -21,8 +21,8 @@ public sealed class WallSnow
 
     sealed class Wall
     {
-        public WallScene Scene; public float[] H, Limit, Gap, Lead; public bool Leaves; public float Left; public WallScene? Next; public int Version; public float Wait;
-        public Wall(WallScene s) { Scene = s; H = new float[s.Count]; Limit = (float[])s.Most.Clone(); Gap = new float[s.Basins.Count]; Lead = new float[Gap.Length]; }
+        public WallScene Scene; public float[] H, Limit, Gap, Lead, Deep, Crest; public bool Leaves; public float Left, Lean; public WallScene? Next; public int Version; public float Wait;
+        public Wall(WallScene s) { Scene = s; H = new float[s.Count]; Limit = (float[])s.Most.Clone(); Gap = new float[s.Basins.Count]; Lead = new float[Gap.Length]; Deep = new float[Gap.Length]; Crest = new float[Gap.Length]; Array.Fill(Crest, float.MaxValue); for (int j = 0; j < s.Count; j++) if (s.Pool[j] is >= 0 and var p && s.Most[j] > 0.5f) Crest[p] = Math.Min(Crest[p], s.Top[j] - s.Most[j]); }
     }
     struct Crumb { public float X, Y, VX, VY, Size, Rot, Life, Power, Snow; public int From; } // Power: how hard it still knocks; From: the ledge it fell off
 
@@ -95,7 +95,8 @@ public sealed class WallSnow
     void Grow(Wall w, float dt, float storm, float strength, float wind)
     {
         var s = w.Scene; var h = w.H; float rate = (0.10f + 0.22f * storm) * strength * dt, high = 1 - 0.3f * storm, spread = Math.Min(0.24f, dt * 1.2f), was = 0;
-        Array.Clear(w.Gap); for (int j = 0; j < h.Length; j++) if (s.Pool[j] is >= 0 and var p) w.Gap[p] = Math.Max(w.Gap[p], w.Limit[j] - h[j]);
+        w.Lean += (Math.Clamp(wind / 80, -1, 1) - w.Lean) * Math.Min(1, dt / 90); // gusts and music do not count, only where the wind blows for minutes
+        Array.Clear(w.Gap); Array.Clear(w.Deep); for (int j = 0; j < h.Length; j++) if (s.Pool[j] is >= 0 and var p) { w.Gap[p] = Math.Max(w.Gap[p], w.Limit[j] - h[j]); w.Deep[p] = Math.Max(w.Deep[p], h[j]); }
         Array.Clear(w.Lead); for (int j = 0; j < h.Length; j++) if (s.Pool[j] is >= 0 and var p) w.Lead[p] = Math.Max(w.Lead[p], w.Limit[j] - h[j] - Heap(w, j));
         for (int j = 0; j < h.Length; j++)
         {
@@ -130,10 +131,12 @@ public sealed class WallSnow
         }
     }
 
-    /// <summary>How much lower than in the middle the snow of a cup should still lie here: a heap that gets flatter as the cup fills.</summary>
+    /// <summary>How much lower than in the middle the snow of a cup should still lie here: a thin even layer at first, then a low heap leaning with the wind, flat again as the cup fills.</summary>
     static float Heap(Wall w, int j)
     {
-        var b = w.Scene.Basins[w.Scene.Pool[j]]; if (!b.Cup) return 0; float u = (2 * w.Scene.X[j] - b.L - b.R) / (b.R - b.L); return Math.Min(w.Gap[b.Id], (b.R - b.L) * 0.5f) * 0.6f * (MathF.Sqrt(u * u + 0.02f) - 0.14f);
+        var b = w.Scene.Basins[w.Scene.Pool[j]]; if (!b.Cup) return 0; float u = (2 * w.Scene.X[j] - b.L - b.R) / (b.R - b.L) - 0.4f * w.Lean, gap = w.Gap[b.Id], deep = w.Deep[b.Id];
+        float mound = Math.Max(0, w.Scene.Top[j] - w.Scene.Most[j] - w.Crest[b.Id]) * gap / Math.Max(1, gap + deep); // the finished snow is a mound itself, that must not show from the start
+        return Math.Min(Math.Min(gap, deep * 0.6f), (b.R - b.L) * 0.5f) * 0.6f * (MathF.Sqrt(u * u + 0.02f) - 0.14f) - mound;
     }
 
     /// <summary>Takes snow off around a column, most in the middle. Returns how much came off.</summary>

@@ -27,16 +27,19 @@ async function maps() {
   await lines("many", Array.from({ length: 300 }, (_, i) => [[10 + i % 10 * 78, 20 + (i / 10 | 0) * 19], [70 + i % 10 * 78, 20 + (i / 10 | 0) * 19]]));
   // the foreground: snow leans on an object from both sides, never lies on it by itself, and does if a line runs on it
   const tower = [[300, 150], [400, 150], [410, 450], [290, 450]], ball = Array.from({ length: 90 }, (_, i) => [400 + 150 * Math.cos(i * Math.PI / 45), 300 + 150 * Math.sin(i * Math.PI / 45)]), road = [[50, 300], [700, 300]], roof = [[302, 151], [398, 151]];
-  await lines("front", [road], 800, 600, { tops: [[50, 294, 300], [405, 699, 300]], most: 2 }, [tower]); painted([road], [tower], [[290, 290, true], [292, 285, true], [300, 290, false], [350, 290, false], [350, 146, false], [409, 290, true]]);
+  await lines("front", [road], 800, 600, { tops: [[50, 699, 300]], least: 1, most: 1 }, [tower]); painted([road], [tower], [[290, 290, true], [292, 285, true], [300, 290, false], [350, 290, false], [350, 146, false], [409, 290, true]]);
   await lines("bare", [], 800, 600, { most: 0 }, [ball, tower]);
-  await lines("roof", [road, roof], 800, 600, { tops: [[302, 397, 151]], least: 3, most: 3 }, [tower]); painted([road, roof], [tower], [[350, 146, true], [350, 290, false]]);
-  await lines("crowd", [road], 800, 600, { least: 2, most: 4 }, Array.from({ length: 140 }, (_, i) => tower.map(([x, y]) => [x + i % 3, y])));
+  await lines("roof", [road, roof], 800, 600, { tops: [[302, 397, 151]], least: 2, most: 2 }, [tower]); painted([road, roof], [tower], [[350, 146, true], [350, 290, false]]);
+  await lines("crowd", [road], 800, 600, { least: 1, most: 4 }, Array.from({ length: 140 }, (_, i) => tower.map(([x, y]) => [x + i % 3, y])));
   { const m = ShapeMap.fromLines([road, roof], 800, 600, [tower]), back = ShapeMap.objects(m), again = ShapeMap.fromLines([road, roof], 800, 600, back); let off = 0; m.ids.forEach((v, i) => { if (v !== again.ids[i]) off++; }); if (back.length !== 1 || off > 300) throw new Error(`an object read back differs in ${off} pixels, ${back.length} found`); }
   // a narrow gap between two objects: the snow of the line behind them lies there, too
-  { const stone = [[425, 270], [500, 270], [500, 320], [425, 320]]; await lines("gap", [road], 800, 600, { least: 3, most: 3 }, [tower, stone]); painted([road], [tower, stone], [[415, 296, true], [460, 296, false]]); }
+  { const stone = [[425, 270], [500, 270], [500, 320], [425, 320]]; await lines("gap", [road], 800, 600, { least: 1, most: 1 }, [tower, stone]); painted([road], [tower, stone], [[415, 296, true], [460, 296, false]]); }
+  // the line behind an object is whole, and the object hides its snow even if it is low; pieces of a file saved before are joined again
+  { const low = [[425, 290], [500, 290], [500, 320], [425, 320]]; await lines("low", [road], 800, 600, { tops: [[50, 699, 300]], least: 1, most: 1 }, [low]); painted([road], [low], [[415, 285, true], [460, 285, false], [460, 295, false], [505, 285, true]]);
+    const m = ShapeMap.fromLines([[[50, 300], [430, 300]], [[495, 302], [700, 302]]], 800, 600, [low]), n = any => ShapeMap.trace(m, any).filter(l => l.y.length > 24 && m.kinds[l.id - 1] !== ShapeMap.FRONT).length; if (n(false) !== 2 || n(true) !== 1) throw new Error(`pieces: ${n(false)}, joined ${n(true)}`); }
   // hollows: a valley, a ring, an object in front of a valley
   const valley = [Array.from({ length: 60 }, (_, i) => [100 + i * 10, 300 - 120 * Math.cos(i * Math.PI / 29.5)])];
-  await lines("valley", valley); await lines("behind", valley, 800, 600, { least: 2 }, [tower]);
+  await lines("valley", valley); await lines("behind", valley, 800, 600, { least: 1, most: 1 }, [tower]);
   { const ids = new Uint8Array(800 * 600), r = (x, y) => Math.hypot(x - 400, y - 300); for (let y = 0; y < 600; y++) for (let x = 0; x < 800; x++) if (r(x, y) > 170 && r(x, y) < 260) ids[y * 800 + x] = 1; await send("ring", plain(800, 600), { w: 800, h: 600, ids, kinds: ["ring"] }); }
   { const m = ShapeMap.fromLines([], 800, 600); m.bowls = [{ id: 0, area: [[200, 100], [400, 100], [396, 109], [400, 112], [400, 300], [200, 300]], level: 100, walls: [] }]; const p = Bowls.parts(m.bowls[0], 800, 600); if (p.length !== 1 || p[0].r < 399) throw new Error("a notch cuts a bowl off"); await send("notch", plain(800, 600), m, { least: 1, most: 1 }); }
   // bowls marked by hand: with a wall, over a line, behind and on an object of the foreground

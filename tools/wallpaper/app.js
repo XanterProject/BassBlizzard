@@ -451,7 +451,7 @@
       if (!file) return; const bytes = file.size < 2e8 ? new Uint8Array(await file.arrayBuffer()) : null, next = await createImageBitmap(file); if (!next.width || !next.height) throw 0;
       begin(next, file.name.replace(/\.[^.]*$/, "")); const old = bytes && await ShapeMap.read(bytes); if (!old || pic !== next) return;
       // made here or by PRG: its edges become lines again
-      resize(old.w, old.h); listSizes(); const things = ShapeMap.objects(old).map(p => ({ p: toPicture(Contours.simple([...p, p[0]], 0.75).slice(0, -1)), front: true })); lines = ShapeMap.trace(old).filter(l => l.y.length > 24 && old.kinds[l.id - 1] !== ShapeMap.FRONT).map(l => ({ p: toPicture(Contours.simple(l.y.map((y, i) => [l.x + i + 0.5, y]), 0.3)) })).concat(things, (old.bowls ?? []).map(b => ({ p: toPicture(b.area), bowl: true, level: lift(b.level), walls: b.walls.map(toPicture) }))); past = []; rebuild();
+      resize(old.w, old.h); listSizes(); const things = ShapeMap.objects(old).map(p => ({ p: toPicture(Contours.simple([...p, p[0]], 0.75).slice(0, -1)), front: true })); lines = ShapeMap.trace(old, true).filter(l => l.y.length > 24 && old.kinds[l.id - 1] !== ShapeMap.FRONT).map(l => ({ p: toPicture(Contours.simple(l.y.map((y, i) => [l.x + i + 0.5, y]), 0.3)) })).concat(things, (old.bowls ?? []).map(b => ({ p: toPicture(b.area), bowl: true, level: lift(b.level), walls: b.walls.map(toPicture) }))); past = []; rebuild();
       $("found").hidden = false; $("found").textContent = "В этой картинке уже есть карта поверхностей, показываю её. Можно поправить и скачать заново.";
     } catch { alert("Не получилось открыть этот файл. Нужна картинка: JPG, PNG или WebP."); }
   }

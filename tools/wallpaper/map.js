@@ -196,9 +196,9 @@ const ShapeMap = (() => {
   }
 
   // ---------- map -> snow, as in WallScene.cs ----------
-  const STEP = 3, TALLEST = 30, REACH = 4, SHORTEST = 36, OVERHEAD = 60, GAP = 8, HOLLOW = 40, LEAK = -2, f32 = Math.fround, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const STEP = 3, TALLEST = 30, REACH = 4, SHORTEST = 36, OVERHEAD = 60, GAP = 8, EDGE = 6, HOLLOW = 40, LEAK = -2, f32 = Math.fround, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
-  function trace({ ids, w, h }) {
+  function trace({ ids, w, h, kinds }, any = false) {
     const edges = Array.from({ length: w }, () => []); for (let y = 1, i = w; y < h; y++) for (let x = 0; x < w; x++, i++) if (ids[i - w] < ids[i]) edges[x].push(y);
     const all = []; let last = [];
     for (let x = 0; x < w; x++) {
@@ -211,7 +211,23 @@ const ShapeMap = (() => {
       }
       next.forEach((l, k) => l.y.push(edges[x][k])); last = next;
     }
-    return all;
+    return weld({ ids, w, kinds }, all, any);
+  }
+
+  /** A line that passes behind an object of the foreground is one ledge: its hidden part runs straight from piece to piece.
+      any: pieces with different ids belong together too, for pictures saved again after their lines had come apart. */
+  function weld({ ids, w, kinds }, all, any) {
+    if (!kinds.includes(FRONT)) return all; const res = [], open = [], front = v => v > 0 && kinds[v - 1] === FRONT; // all is in order of x
+    for (const l of all) {
+      if (front(l.id) || l.y.length < 4) { res.push(l); continue; } let best = null, least = Infinity;
+      for (const a of open) {
+        const end = a.x + a.y.length, gap = l.x - end; if (!any && a.id !== l.id || gap < 1) continue; const y0 = a.y.at(-1), y1 = l.y[0], off = Math.abs(y1 - y0); if (off > 6 + gap * 0.5 || off + gap >= least) continue;
+        let hidden = true; for (let k = 0; hidden && k < gap; k++) { const v = ids[(y0 + Math.trunc((y1 - y0) * (k + 1) / (gap + 1))) * w + end + k]; hidden = front(v) && v > l.id && v > a.id; } if (hidden) { best = a; least = off + gap; }
+      }
+      if (!best) { res.push(l); open.push(l); continue; }
+      const from = best.y.at(-1), to = l.y[0], n = l.x - best.x - best.y.length; for (let k = 0; k < n; k++) best.y.push(from + Math.trunc((to - from) * (k + 1) / (n + 1))); for (const y of l.y) best.y.push(y);
+    }
+    return res;
   }
 
   function smooth(v, r) {
@@ -258,25 +274,31 @@ const ShapeMap = (() => {
   /** A ledge that goes on behind a shape in front: the piece in sight may be short. Objects of the foreground gather no snow by themselves. */
   function cutOff({ ids, w, kinds }, l) { const a = l.x - 1, b = l.x + l.y.length; return kinds[l.id - 1] !== FRONT && (a >= 0 && ids[l.y[0] * w + a] > l.id || b < w && ids[l.y.at(-1) * w + b] > l.id); }
 
+  /** The ledge goes on behind an object of the foreground at this end. Its outline is drawn by hand and may be lower than the snow. */
+  function goesBehind({ ids, w, kinds }, l, i, way) { const x = l.x + i + way, v = x >= 0 && x < w ? ids[l.y[i] * w + x] : 0; return v > l.id && kinds[v - 1] === FRONT; }
+
   /** One ledge with its snow: columns {x, top, bottom, most, sag}, or null if it stays bare. marked: bowls marked by hand, count: numbers the hollows. */
   function lay(map, l, marked, count) {
     const { ids, w, h } = map, n = l.y.length, body = [], room = [];
     for (let i = 0; i < n; i++) {
-      const x = l.x + i, y = l.y[i]; let k = 1; while (k < 16 && y + k < h && ids[(y + k) * w + x] === l.id) k++; body.push(y + k >= h ? 16 : k);
+      const x = l.x + i, y = l.y[i]; let k = 1; while (k < 16 && y + k < h && ids[(y + k) * w + x] === l.id) k++; body.push(y + k >= h || ids[y * w + x] !== l.id ? 16 : k); // hidden parts are as thick as any
       k = 1; while (k < OVERHEAD && y - k >= 0 && ids[(y - k) * w + x] !== l.id) k++; room.push(k === OVERHEAD || y - k < 0 ? TALLEST : (k - 1) * 0.55);
     }
     if (marked) for (let i = 0; i < n; i++) if (marked[(l.y[i] - 1) * w + l.x + i] > l.id) room[i] = 0;
     const thick = body.slice().sort((a, b) => a - b)[n >> 1]; const cut = n < SHORTEST + (thick < 14 ? 28 : 0); if (cut && (thick < 10 || !cutOff(map, l))) return null;
-    const line = smooth(l.y, 8), seed = l.x * 31 + l.y[0] * 17 + l.id >>> 0, left = end(map, l, 0, -1), right = end(map, l, n - 1, 1); let deep = [];
+    const line = smooth(l.y, 8), seed = l.x * 31 + l.y[0] * 17 + l.id >>> 0, behindL = goesBehind(map, l, 0, -1), behindR = goesBehind(map, l, n - 1, 1), left = behindL ? 0 : end(map, l, 0, -1), right = behindR ? 0 : end(map, l, n - 1, 1), size = behindL || behindR ? Math.max(n, 160) : cut ? Math.max(n, 100) : n; let deep = [];
     for (let i = 0; i < n; i++) {
       const a = Math.max(0, i - 5), b = Math.min(n - 1, i + 5), slope = Math.abs(line[b] - line[a]) / Math.max(1, b - a), x = l.x + i;
       const bumps = 0.80 + 0.12 * Math.sin(x * 0.021 + seed) + 0.08 * Math.sin(x * 0.053 + seed * 2.3);
-      deep.push(Math.min(Math.min(TALLEST, 5 + (cut ? Math.max(n, 100) : n) * 0.12) * bumps * clamp(1.25 - slope * 0.95, 0, 1) * Math.min(round(i, left), round(n - 1 - i, right)) * clamp((body[i] - 1) / 6, 0, 1), room[i]));
+      deep.push(Math.min(Math.min(TALLEST, 5 + size * 0.12) * bumps * clamp(1.25 - slope * 0.95, 0, 1) * Math.min(round(i, left), round(n - 1 - i, right)) * clamp((body[i] - 1) / 6, 0, 1), room[i]));
     }
     deep = smooth(smooth(deep, 5), 5); const pools = hollows(map, l, marked, count), cup = pools.some(p => p.cup), cols = []; if (deep.reduce((a, b) => Math.max(a, b), 0) < 2 && !pools.length) return null;
-    const column = (i, x) => {
+    // an object hides all snow behind it, even where its outline is lower than the snow: only a small rounded edge reaches in
+    const away = [], seen = i => ids[l.y[i] * w + l.x + i] === l.id; for (let i = 0, d = 99; i < n; i++) away.push(d = seen(i) ? 0 : d + 1); for (let i = n - 1, d = 99; i >= 0; i--) away[i] = Math.min(away[i], d = seen(i) ? 0 : d + 1);
+    const column = (i, x, part = 1) => {
+      if (away[i] > 0) part = away[i] >= EDGE ? 0 : Math.sqrt(1 - away[i] * away[i] / (EDGE * EDGE));
       let most = cup || deep[i] < 0.05 ? 0 : Math.min(deep[i], room[i]); for (const p of pools) if (x > p.l && x < p.r) most = Math.max(most, Math.min(line[i] - surface(p, x), free(map, l.x + i, l.y[i], l.id)));
-      cols.push({ x, top: line[i], bottom: Math.max(l.y[Math.max(0, i - 1)], l.y[i], l.y[Math.min(n - 1, i + 1)]), most, sag: Math.min(4, body[i] * 0.5) });
+      cols.push({ x, top: line[i], bottom: Math.max(l.y[Math.max(0, i - 1)], l.y[i], l.y[Math.min(n - 1, i + 1)]), most: most * part, sag: Math.min(4, body[i] * 0.5) });
     };
     const wall = (i, way) => { // a hollow gets wider above the ends of the ledge, where its walls are too steep for one
       const res = []; let x = l.x + i, near = l.y[i];
@@ -287,9 +309,9 @@ const ShapeMap = (() => {
       }
       return res;
     };
-    const before = wall(0, -1).reverse(), after = wall(n - 1, 1); cols.push(...before); if (left === 0 && !before.length) column(0, l.x - 2); column(0, l.x);
+    const before = wall(0, -1).reverse(), after = wall(n - 1, 1); cols.push(...before); if (behindL && !before.length) { column(0, l.x - 6, 0); column(0, l.x - 3, 0.87); } else if (left === 0 && !before.length) column(0, l.x - 2); column(0, l.x);
     for (let x = (Math.floor(l.x / STEP) + 1) * STEP + 1; x < l.x + n - 1; x += STEP) column(x - l.x, x + 0.5);
-    column(n - 1, l.x + n); if (right === 0 && !after.length) column(n - 1, l.x + n + 2); cols.push(...after);
+    column(n - 1, l.x + n); if (behindR && !after.length) { column(n - 1, l.x + n + 3, 0.87); column(n - 1, l.x + n + 6, 0); } else if (right === 0 && !after.length) column(n - 1, l.x + n + 2); cols.push(...after);
     return { id: l.id, cols };
   }
 

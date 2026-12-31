@@ -249,6 +249,23 @@ static class WallTests
             (w, _) = Grown(200, s); Check(Surface(w, s, 300) < 296 && w.HeightAt(204, 300) < 0.5f, "no heap in the middle"); w.SetScenes([]); Go(w, 5); Check(w.Total == 0, "does not fall out");
         });
         Test("marked: the level counts, up to the rim", () => { float full = Grown(4000, Marked(Cup(102))).Item1.Total, half = Grown(4000, Marked(Cup(200))).Item1.Total, none = Marked(Cup(400)).Count; Check(full > half * 1.7f && none == 0, $"{full} {half} {none}"); });
+        Test("marked: on a flat floor the snow soon lies from wall to wall, with a low heap", () =>
+        {
+            var s = Marked(Cup(200)); var (w, _) = Grown(60, s); float mid = w.HeightAt(300, 298), l = w.HeightAt(218, 298), r = w.HeightAt(382, 298);
+            Check(l > mid * 0.4f && r > mid * 0.4f && l > 2 && r > 2, $"bare floor at the walls: {l} {mid} {r}"); Check(mid > l + 1 && mid > r + 1, $"no heap: {l} {mid} {r}");
+        });
+        Test("marked: the heap leans to where the wind blows", () =>
+        {
+            var s = Marked(Cup(200)); var w = new WallSnow(new Covers(), 1); w.SetScenes([s]); for (float t = 0; t < 180; t += 0.05f) w.Advance(0.05f, 0, 1, 200, true);
+            float l = w.HeightAt(240, 298), r = w.HeightAt(360, 298); Check(r > l + 2, $"{l} {r}");
+        });
+        Test("foreground: snow runs on behind a low object at full height", () =>
+        {
+            var ids = Draw((x, y) => Math.Pow((x - 300) / 30.0, 2) + Math.Pow((y - 300) / 15.0, 2) < 1 ? 2 : y is >= 300 and < 318 ? 1 : 0).Ids;
+            WallScene Of(string kind) => new(Read(Png(W, H, "{\"width\":600,\"height\":400,\"shapes\":[{},{\"kind\":\"" + kind + "\"}]}", ids), out _)!, Place);
+            float Edge(WallScene s) => Enumerable.Range(0, s.Count).Where(i => s.Id[i] == 1 && s.X[i] is > 266 and < 270).Max(i => s.Most[i]);
+            var front = Of("foreground"); Check(Edge(front) > 15, $"thin at the object: {Edge(front)}"); Check(Edge(Of("line")) < 10, "other kinds changed"); Check(Enumerable.Range(0, front.Count).Where(i => front.Id[i] == 1).Select(i => front.Chain[i]).Distinct().Count() == 1, "in pieces"); Check(Enumerable.Range(0, front.Count).Where(i => front.X[i] is > 280 and < 320 && front.Id[i] == 1).Max(i => front.Most[i]) == 0, "snow over a low object");
+        });
         Test("marked: a wall divides a bowl into two heaps", () => { var s = Marked(Cup(200, "[[[300,90],[300,310]]]")); Check(s.Basins.Count == 2 && s.Basins[0].R < 301 && s.Basins[1].L > 299, $"{s.Basins.Count} heaps"); });
         Test("marked: a notch in the outline does not cut the heap off", () =>
         {
