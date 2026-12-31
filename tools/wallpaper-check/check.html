@@ -32,6 +32,8 @@ async function maps() {
   await lines("roof", [road, roof], 800, 600, { tops: [[302, 397, 151]], least: 3, most: 3 }, [tower]); painted([road, roof], [tower], [[350, 146, true], [350, 290, false]]);
   await lines("crowd", [road], 800, 600, { least: 2, most: 4 }, Array.from({ length: 140 }, (_, i) => tower.map(([x, y]) => [x + i % 3, y])));
   { const m = ShapeMap.fromLines([road, roof], 800, 600, [tower]), back = ShapeMap.objects(m), again = ShapeMap.fromLines([road, roof], 800, 600, back); let off = 0; m.ids.forEach((v, i) => { if (v !== again.ids[i]) off++; }); if (back.length !== 1 || off > 300) throw new Error(`an object read back differs in ${off} pixels, ${back.length} found`); }
+  // a narrow gap between two objects: the snow of the line behind them lies there, too
+  { const stone = [[425, 270], [500, 270], [500, 320], [425, 320]]; await lines("gap", [road], 800, 600, { least: 3, most: 3 }, [tower, stone]); painted([road], [tower, stone], [[415, 296, true], [460, 296, false]]); }
   // hollows: a valley, a ring, an object in front of a valley
   const valley = [Array.from({ length: 60 }, (_, i) => [100 + i * 10, 300 - 120 * Math.cos(i * Math.PI / 29.5)])];
   await lines("valley", valley); await lines("behind", valley, 800, 600, { least: 2 }, [tower]);

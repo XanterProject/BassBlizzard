@@ -196,7 +196,7 @@ const ShapeMap = (() => {
   }
 
   // ---------- map -> snow, as in WallScene.cs ----------
-  const STEP = 3, TALLEST = 30, REACH = 4, SHORTEST = 36, OVERHEAD = 60, HOLLOW = 40, LEAK = -2, f32 = Math.fround, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const STEP = 3, TALLEST = 30, REACH = 4, SHORTEST = 36, OVERHEAD = 60, GAP = 8, HOLLOW = 40, LEAK = -2, f32 = Math.fround, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
   function trace({ ids, w, h }) {
     const edges = Array.from({ length: w }, () => []); for (let y = 1, i = w; y < h; y++) for (let x = 0; x < w; x++, i++) if (ids[i - w] < ids[i]) edges[x].push(y);
@@ -255,6 +255,9 @@ const ShapeMap = (() => {
     return found;
   }
 
+  /** A ledge that goes on behind a shape in front: the piece in sight may be short. Objects of the foreground gather no snow by themselves. */
+  function cutOff({ ids, w, kinds }, l) { const a = l.x - 1, b = l.x + l.y.length; return kinds[l.id - 1] !== FRONT && (a >= 0 && ids[l.y[0] * w + a] > l.id || b < w && ids[l.y.at(-1) * w + b] > l.id); }
+
   /** One ledge with its snow: columns {x, top, bottom, most, sag}, or null if it stays bare. marked: bowls marked by hand, count: numbers the hollows. */
   function lay(map, l, marked, count) {
     const { ids, w, h } = map, n = l.y.length, body = [], room = [];
@@ -263,12 +266,12 @@ const ShapeMap = (() => {
       k = 1; while (k < OVERHEAD && y - k >= 0 && ids[(y - k) * w + x] !== l.id) k++; room.push(k === OVERHEAD || y - k < 0 ? TALLEST : (k - 1) * 0.55);
     }
     if (marked) for (let i = 0; i < n; i++) if (marked[(l.y[i] - 1) * w + l.x + i] > l.id) room[i] = 0;
-    const thick = body.slice().sort((a, b) => a - b)[n >> 1]; if (n < SHORTEST + (thick < 14 ? 28 : 0)) return null;
+    const thick = body.slice().sort((a, b) => a - b)[n >> 1]; const cut = n < SHORTEST + (thick < 14 ? 28 : 0); if (cut && (thick < 10 || !cutOff(map, l))) return null;
     const line = smooth(l.y, 8), seed = l.x * 31 + l.y[0] * 17 + l.id >>> 0, left = end(map, l, 0, -1), right = end(map, l, n - 1, 1); let deep = [];
     for (let i = 0; i < n; i++) {
       const a = Math.max(0, i - 5), b = Math.min(n - 1, i + 5), slope = Math.abs(line[b] - line[a]) / Math.max(1, b - a), x = l.x + i;
       const bumps = 0.80 + 0.12 * Math.sin(x * 0.021 + seed) + 0.08 * Math.sin(x * 0.053 + seed * 2.3);
-      deep.push(Math.min(Math.min(TALLEST, 5 + n * 0.12) * bumps * clamp(1.25 - slope * 0.95, 0, 1) * Math.min(round(i, left), round(n - 1 - i, right)) * clamp((body[i] - 1) / 6, 0, 1), room[i]));
+      deep.push(Math.min(Math.min(TALLEST, 5 + (cut ? Math.max(n, 100) : n) * 0.12) * bumps * clamp(1.25 - slope * 0.95, 0, 1) * Math.min(round(i, left), round(n - 1 - i, right)) * clamp((body[i] - 1) / 6, 0, 1), room[i]));
     }
     deep = smooth(smooth(deep, 5), 5); const pools = hollows(map, l, marked, count), cup = pools.some(p => p.cup), cols = []; if (deep.reduce((a, b) => Math.max(a, b), 0) < 2 && !pools.length) return null;
     const column = (i, x) => {
@@ -295,7 +298,7 @@ const ShapeMap = (() => {
     const { w, h } = map, res = [], count = { n: 0 }, bowls = (map.bowls ?? []).map(b => ({ b, inside: Bowls.mask(b, w, h) })).sort((p, q) => p.b.id - q.b.id); let marked = null, done = 0;
     if (bowls.length) { marked = new Uint16Array(w * h); for (const { b, inside } of bowls) for (let i = 0; i < marked.length; i++) if (inside[i]) marked[i] = b.id + 1; }
     const pour = below => { for (; done < bowls.length && bowls[done].b.id < below; done++) for (const p of Bowls.parts(bowls[done].b, w, h, bowls[done].inside)) { count.n++; res.push(p); } };
-    for (const l of trace(map).filter(l => l.y.length >= SHORTEST).sort((a, b) => a.id - b.id)) { pour(l.id); const s = lay(map, l, marked, count); if (s) res.push(s); }
+    for (const l of trace(map).filter(l => l.y.length >= (cutOff(map, l) ? GAP : SHORTEST)).sort((a, b) => a.id - b.id)) { pour(l.id); const s = lay(map, l, marked, count); if (s) res.push(s); }
     pour(256); return res;
   }
 

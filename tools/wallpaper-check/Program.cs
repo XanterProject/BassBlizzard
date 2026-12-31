@@ -39,7 +39,7 @@ try
     }
 }
 finally { browser.Kill(true); browser.WaitForExit(5000); try { Directory.Delete(profile, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
-if (end != "") { Console.WriteLine("FAIL page: " + end); failed++; } if (cases != (part == "maps" ? 14 : part == "pictures" ? 5 : 19)) { Console.WriteLine($"FAIL only {cases} cases"); failed++; }
+if (end != "") { Console.WriteLine("FAIL page: " + end); failed++; } if (cases != (part == "maps" ? 15 : part == "pictures" ? 5 : 20)) { Console.WriteLine($"FAIL only {cases} cases"); failed++; }
 Console.WriteLine(failed == 0 ? $"all {cases} fine" : $"{failed} failed"); return failed == 0 ? 0 : 1;
 
 void Check(JsonElement c)

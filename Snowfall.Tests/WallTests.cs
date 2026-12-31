@@ -155,6 +155,10 @@ static class WallTests
             float On(int n) => Most(Draw((x, y) => x >= 300 - n / 2 && x < 300 + n / 2 && y is > 200 and < 260 ? 1 : 0), 300);
             Check(On(20) == 0, $"scrap {On(20)}"); Check(On(60) > 2 && On(300) > On(60) * 1.3f, $"{On(60)} {On(300)}");
         });
+        Test("depth: a short piece between two shapes in front carries snow, a short scrap in the open does not", () =>
+        {
+            Check(Most(Draw((x, y) => x is >= 200 and < 290 or >= 312 and < 400 && y > 150 ? 2 : y >= 200 ? 1 : 0), 301, 200) > 4, "bare gap"); Check(Most(Draw((x, y) => x is >= 290 and < 312 && y >= 200 ? 1 : 0), 301) == 0, "scrap");
+        });
         Test("depth: round at free ends, full against a wall and at the rim of the picture", () =>
         {
             var free = Draw((x, y) => x is >= 100 and < 500 && y >= 200 ? 1 : 0); Check(Most(free, 102) < Most(free, 300) * 0.45f, $"end {Most(free, 102)} of {Most(free, 300)}");
