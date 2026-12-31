@@ -8,7 +8,7 @@ public sealed record Ledge(byte Id, int X, List<int> Y);
 public sealed class WallScene
 {
     public const int Step = 3; public const float Tallest = 30;
-    const int Reach = 4, Shortest = 36, Overhead = 60, Hollow = 40; // Hollow: the least depth of one that fills up
+    const int Reach = 4, Shortest = 36, Overhead = 60, Gap = 8, Hollow = 40; // Hollow: the least depth of one that fills up
 
     public readonly ShapeMap Map; public readonly Rectangle Place; // the monitor in desktop pixels; everything else here is in its own pixels
     /// <summary>Columns of all ledges, back to front: Top is the smoothed line the snow stands on, Bottom the real edge, Sag how far it may hang over it.</summary>
@@ -23,7 +23,7 @@ public sealed class WallScene
         Map = map; Place = place; var c = new List<(float x, float top, float bottom, float most, float sag, byte id, int chain, float cover, int pool)>(); int chain = 0;
         var bowls = map.Bowls.Select(b => (Bowl: b, Mask: b.Mask(map.Width, map.Height))).OrderBy(b => b.Bowl.Id).ToList(); if (bowls.Count > 0) { _marked = new short[map.Ids.Length]; foreach (var b in bowls) for (int i = 0; i < _marked.Length; i++) if (b.Mask[i]) _marked[i] = (short)(b.Bowl.Id + 1); }
         int done = 0; void Pour(int below) { for (; done < bowls.Count && bowls[done].Bowl.Id < below; done++) foreach (var p in bowls[done].Bowl.Parts(bowls[done].Mask, map.Width, map.Height)) Heap(bowls[done].Bowl, p, chain++, c); }
-        foreach (var l in Trace(map).Where(l => l.Y.Count >= Shortest).OrderBy(l => l.Id)) { Pour(l.Id); if (Lay(l, chain, c)) chain++; }
+        foreach (var l in Trace(map).Where(l => l.Y.Count >= (Cut(l) ? Gap : Shortest)).OrderBy(l => l.Id)) { Pour(l.Id); if (Lay(l, chain, c)) chain++; }
         Pour(256); _marked = null;
         X = c.Select(q => q.x).ToArray(); Top = c.Select(q => q.top).ToArray(); Bottom = c.Select(q => q.bottom).ToArray(); Most = c.Select(q => q.most).ToArray(); Sag = c.Select(q => q.sag).ToArray(); Id = c.Select(q => q.id).ToArray(); Chain = c.Select(q => q.chain).ToArray(); Cover = c.Select(q => q.cover).ToArray(); Pool = c.Select(q => q.pool).ToArray();
         _start = new int[map.Width / Step + 2]; _items = new int[Count];
@@ -37,6 +37,13 @@ public sealed class WallScene
     {
         var pool = new Basin(Basins.Count, p.L, p.R, (int)b.Level, (int)p.Columns.Max(c => c.Bottom), (int)b.Level, true); Basins.Add(pool);
         foreach (var c in p.Columns) to.Add((c.X, c.Top, c.Bottom, c.Most, 2, b.Id, chain, 0, pool.Id));
+    }
+
+    /// <summary>A ledge that goes on behind a shape in front: the piece in sight may be short. Objects of the foreground gather no snow by themselves.</summary>
+    bool Cut(Ledge l)
+    {
+        if (Map.Kinds[l.Id - 1] == "foreground") return false; int a = l.X - 1, b = l.X + l.Y.Count;
+        return a >= 0 && Map.Ids[l.Y[0] * Map.Width + a] > l.Id || b < Map.Width && Map.Ids[l.Y[^1] * Map.Width + b] > l.Id;
     }
 
     int Slot(float x) => Math.Clamp((int)(x / Step), 0, Map.Width / Step);
@@ -81,7 +88,7 @@ public sealed class WallScene
             k = 1; while (k < Overhead && y - k >= 0 && ids[(y - k) * w + x] != l.Id) k++; room[i] = k == Overhead || y - k < 0 ? Tallest : (k - 1) * 0.55f;
         }
         if (_marked != null) for (int i = 0; i < n; i++) if (_marked[(l.Y[i] - 1) * w + l.X + i] > l.Id) room[i] = 0;
-        int thick = body.Order().ElementAt(n / 2); if (n < Shortest + (thick < 14 ? 28 : 0)) return false; // slices of a glitch are thin and short
+        int thick = body.Order().ElementAt(n / 2); bool cut = n < Shortest + (thick < 14 ? 28 : 0); if (cut && (thick < 10 || !Cut(l))) return false; // slices of a glitch are thin and short
         var line = Smooth(l.Y.Select(y => (float)y).ToArray(), 8); var deep = new float[n]; uint seed = (uint)(l.X * 31 + l.Y[0] * 17 + l.Id);
         float left = End(l, 0, -1), right = End(l, n - 1, 1);
         for (int i = 0; i < n; i++)
@@ -89,7 +96,7 @@ public sealed class WallScene
             float slope = MathF.Abs(line[Math.Min(n - 1, i + 5)] - line[Math.Max(0, i - 5)]) / Math.Max(1, Math.Min(n - 1, i + 5) - Math.Max(0, i - 5));
             float round = Math.Min(Round(i, left), Round(n - 1 - i, right)), x = l.X + i;
             float bumps = 0.80f + 0.12f * MathF.Sin(x * 0.021f + seed) + 0.08f * MathF.Sin(x * 0.053f + seed * 2.3f);
-            deep[i] = Math.Min(Math.Min(Tallest, 5 + n * 0.12f) * bumps * Math.Clamp(1.25f - slope * 0.95f, 0, 1) * round * Math.Clamp((body[i] - 1) / 6f, 0, 1), room[i]);
+            deep[i] = Math.Min(Math.Min(Tallest, 5 + (cut ? Math.Max(n, 100) : n) * 0.12f) * bumps * Math.Clamp(1.25f - slope * 0.95f, 0, 1) * round * Math.Clamp((body[i] - 1) / 6f, 0, 1), room[i]);
         }
         deep = Smooth(Smooth(deep, 5), 5); var pools = Fill(l); if (deep.Max() < 2 && pools.Count == 0) return false;
         void Column(int i, float x)
