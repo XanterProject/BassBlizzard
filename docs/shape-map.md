@@ -24,6 +24,7 @@ Header keys:
 - `width`, `height`: required integers, 1 to 16384, equal to the size of the PNG;
 - `shapes`: required list, at most 255 items. Item `i`, counted from 0, describes id `i + 1`: `{"kind": "gear"}`;
 - `generator`: optional text.
+- `bowls`: optional list of places marked by hand that fill with snow, see [Bowls](#bowls).
 
 Readers ignore keys they do not know. New optional keys do not change the version; any other change does.
 
@@ -43,6 +44,23 @@ Every value in the map is at most the number of items in `shapes`.
 ## Upper edges
 
 A pixel with id `s > 0` is an upper edge of its shape exactly when the pixel above it has an id smaller than `s`. A bigger id above means that the shape goes on behind another one. The top row has no upper edges.
+
+## Foreground
+
+The BassBlizzard wallpaper page gives an object that only stands in front of the snow two ids in a row, both of the kind `foreground`, in upright strips 24 pixels wide in turn. No strip is wide enough to gather snow. Lines of snow that lie on the object follow with bigger ids, up to the next such pair. PRG does not write this kind.
+
+## Bowls
+
+The wallpaper page writes them, BassBlizzard reads them, PRG does neither. An item is an object; coordinates are pixels of the picture, y points down, fractions are allowed:
+
+`{"id": 5, "area": [[200, 100], [400, 100], [390, 300], [210, 300]], "level": 200, "walls": [[[300, 90], [300, 310]]]}`
+
+- `id`: integer from 0 to the number of shapes. Shapes with a bigger id stand in front of the snow of this bowl; 0 means all of them. Shapes up to this id get no other snow inside the area.
+- `area`: outline of at least 3 points, closed by itself. A point is inside if the outline winds around it (nonzero rule). The outline holds the snow, whether or not the picture has a wall there.
+- `level`: y the snow rises to. The finished surface is a low mound around it and never leaves the area.
+- `walls`: optional list of lines of at least 2 points. Snow does not lie within 1.5 pixels of them, so they divide a bowl into separate heaps.
+
+Coordinates and levels go up to 100000 either way. A reader leaves out a broken item and keeps the map and the other bowls; of a longer list it uses the first 64 good items. The outlines count towards the length limit of the header.
 
 ## Finding the map of a monitor on Windows
 
