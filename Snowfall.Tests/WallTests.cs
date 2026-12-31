@@ -182,6 +182,9 @@ static class WallTests
     static WindowBox Win(int l, int t, int r, int b, long id = 1) => new(id, l, t, r, b, false);
     /// <summary>Three shelves one above the other: at 100, 200 and 300.</summary>
     static readonly WallScene Shelves = new(Draw((x, y) => x is >= 60 and < 540 ? y is >= 100 and < 120 ? 1 : y is >= 200 and < 220 ? 2 : y is >= 300 and < 320 ? 3 : 0 : 0), Place);
+    /// <summary>A plate with a round hole, 120 across from its middle at 300, 200.</summary>
+    static readonly WallScene Hole = new(Draw((x, y) => x is > 140 and < 460 && y is > 40 and < 360 && Far(x, y, 300, 200) >= 120 ? 1 : 0), Place);
+    static float Surface(WallSnow w, WallScene s, float x) { float floor = 0; for (int i = 0; i < s.Count; i++) if (MathF.Abs(s.X[i] - x) < 2 && s.Top[i] > 200) floor = Math.Max(floor, s.Top[i]); return floor - w.HeightAt(x, floor); }
     static (WallSnow, Covers) Grown(float seconds, WallScene? s = null, Rectangle[]? icons = null)
     { var c = new Covers(); var w = new WallSnow(c, 1); w.SetScenes([s ?? Shelves]); w.SetIcons(icons ?? []); Go(w, seconds, 0.05f); return (w, c); }
     static void Go(WallSnow w, float seconds, float dt = 1 / 60f, bool on = true) { for (float t = 0; t < seconds; t += dt) w.Advance(dt, 0, 1, 0, on); }
@@ -205,6 +208,33 @@ static class WallTests
         });
         Test("covers: a jump of the window leaves no snow in between", () =>
         { var c = new Covers(); c.Update([Win(0, 0, 100, 100)], 1); c.Update([Win(400, 300, 500, 400)], 1.016); Check(c.Hidden(50, 50) && c.Hidden(450, 350) && !c.Hidden(250, 200), "wrong"); });
+
+        Test("bowl: a round hole fills to about half, level from wall to wall", () =>
+        {
+            var (w, _) = Grown(2400, Hole); Near(Surface(w, Hole, 300), 170, 212, "middle"); foreach (int x in new[] { 200, 240, 360, 400 }) Near(Surface(w, Hole, x) - Surface(w, Hole, 300), -3, 26, $"surface at {x}");
+            Check(Hole.X.Min() < 600 && Hole.X.Any(x => x is > 178 and < 184) && Hole.X.Any(x => x is > 416 and < 422), "gaps at the walls");
+        });
+        Test("bowl: a heap grows from the middle with nothing seen falling, the walls stay bare", () =>
+        {
+            var (w, _) = Grown(240, Hole); float mid = Surface(w, Hole, 300), side = Surface(w, Hole, 330); Near(320 - mid, 12, 90, "after 4 min"); Check(side > mid + 3, $"no heap: {mid} {side}"); Near(w.HeightAt(196, 260), 0, 0.5f, "snow on the wall"); Check(w.Falling == 0, "something falls"); Check(320 - Surface(Grown(900, Hole).Item1, Hole, 300) > 90, "15 min");
+        });
+        Test("bowl: dug out by the mouse it levels and fills again", () =>
+        {
+            var (w, _) = Grown(2400, Hole); float full = Surface(w, Hole, 300); for (int i = 0; i < 4; i++) Sweep(w, full + 5, 2500, 250, 350); float dug = Surface(w, Hole, 300); Check(dug > full + 12 && dug < 316, $"{full} -> {dug}"); Go(w, 900, 0.05f); Near(Surface(w, Hole, 300), full - 3, full + 6, "again");
+        });
+        Test("bowl: the snow falls out with the wallpaper", () => { var (w, _) = Grown(2400, Hole); w.SetScenes([]); Go(w, 4); Check(w.Total == 0, "left"); });
+        Test("bowl: no pools on open ledges, between separate pieces, between poles in front or in a picture frame", () =>
+        {
+            foreach (var f in new Func<int, int, int>[] {
+                (x, y) => y >= 200 ? 1 : 0, (x, y) => x is > 150 and < 450 && y is > 250 and < 270 || y > 50 && (x is > 80 and < 100 || x is > 500 and < 520) ? 1 : 0,
+                (x, y) => y > 50 && (x is > 150 and < 170 || x is > 430 and < 450) ? 2 : y >= 250 ? 1 : 0, (x, y) => x < 20 || x >= 580 || y < 20 || y >= 380 ? 1 : 0, (x, y) => x is > 150 and < 450 && y is > 250 and < 270 || x is > 130 and <= 150 && y is > 50 and < 270 ? 1 : 0 })
+                Check(new WallScene(Draw(f), Place).Pool.All(p => p < 0), "a pool");
+        });
+        Test("bowl: a valley fills, an icon in a bowl stays free", () =>
+        {
+            var v = new WallScene(Draw((x, y) => y > 200 + 80 * MathF.Cos((x - 300) / 50f) ? 1 : 0), Place); Check(v.Pool.Any(p => p >= 0) && v.Most.Max() > 45, $"valley {v.Most.Max()}");
+            var (w, _) = Grown(2400, Hole, [new(270, 180, 76, 101)]); for (int x = 272; x < 344; x += 6) Check(Surface(w, Hole, x) >= 281, $"on the icon at {x}");
+        });
 
         Test("wall: snow grows slowly and stops at its depth", () =>
         { float a = Grown(20).Item1.HeightAt(300, 100), b = Grown(120).Item1.HeightAt(300, 100), c = Grown(1500).Item1.HeightAt(300, 100); Near(a, 0.4f, 6, "20 s"); Check(b > a * 2, $"{a} -> {b}"); Near(c, 14, 31, "25 min"); });

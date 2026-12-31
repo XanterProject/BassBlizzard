@@ -212,6 +212,8 @@ float4 WallPS(WallV i) : SV_Target
     float deep = saturate(d / 30), under = 1 - smoothstep(0, min(8, h * 0.5), left), sky = exp(-max(d, 0) / 10);
     float lit = saturate(0.70 + clamp(i.k.w, -1.2, 1.2) * 0.30 * sky);                                         // light comes from the upper left
     float3 col = lerp(float3(0.74, 0.84, 0.95), 1, saturate(lit + 0.35 * sky)); col = lerp(col, float3(0.64, 0.76, 0.91), deep * 0.5 + under * 0.6);
+    float mass = saturate((h - 40) / 80) * saturate((d - 14) / 40), drifts = noise(float2(w.x / 95, (w.y + 9 * sin(w.x / 70)) / 17)); // a filled hollow: faint layers, darker towards the bottom
+    col = lerp(col, col * float3(0.80, 0.87, 0.95), mass * (0.65 * saturate(d / 260) + 0.2 * smoothstep(0.1, 0.9, drifts)));
     col *= 0.97 + 0.04 * noise(w / 4) + 0.012 * grit; col = lerp(col, float3(0.60, 0.72, 0.87), (1 - smoothstep(0.2, 1.6, edge)) * 0.55); // thin contour, for white pictures
     return float4(saturate(col) * a, a);
 }

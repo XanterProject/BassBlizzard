@@ -21,8 +21,8 @@ public sealed class WallSnow
 
     sealed class Wall
     {
-        public WallScene Scene; public float[] H, Limit; public bool Leaves; public float Left; public WallScene? Next; public int Version; public float Wait;
-        public Wall(WallScene s) { Scene = s; H = new float[s.Count]; Limit = (float[])s.Most.Clone(); }
+        public WallScene Scene; public float[] H, Limit, Gap, Lead; public bool Leaves; public float Left; public WallScene? Next; public int Version; public float Wait;
+        public Wall(WallScene s) { Scene = s; H = new float[s.Count]; Limit = (float[])s.Most.Clone(); Gap = new float[s.Basins.Count]; Lead = new float[Gap.Length]; }
     }
     struct Crumb { public float X, Y, VX, VY, Size, Rot, Life, Power, Snow; public int From; } // Power: how hard it still knocks; From: the ledge it fell off
 
@@ -63,7 +63,9 @@ public sealed class WallSnow
             for (int j = 0; j < s.Count; j++)
             {
                 float dx = Math.Max(Math.Max(l - s.X[j], s.X[j] - r), 0); if (dx > Margin + Taper) continue; float dy = Math.Max(Math.Max(t - s.Bottom[j] - s.Sag[j] - 2, s.Top[j] - s.Most[j] - 4 - b), 0) * 3; if (dy > Margin + Taper) continue;
-                float d = Math.Clamp((MathF.Sqrt(dx * dx + dy * dy) - Margin) / Taper, 0, 1); w.Limit[j] = Math.Min(w.Limit[j], s.Most[j] * d * d * (3 - 2 * d));
+                float d = Math.Clamp((MathF.Sqrt(dx * dx + dy * dy) - Margin) / Taper, 0, 1); float most = s.Most[j] * d * d * (3 - 2 * d);
+                if (s.Pool[j] >= 0) most = Math.Max(most, s.Top[j] - b - 6); // deep snow may lie under an icon
+                w.Limit[j] = Math.Min(w.Limit[j], most);
             }
         }
         if (!fall) return;
@@ -93,13 +95,28 @@ public sealed class WallSnow
     void Grow(Wall w, float dt, float storm, float strength, float wind)
     {
         var s = w.Scene; var h = w.H; float rate = (0.10f + 0.22f * storm) * strength * dt, high = 1 - 0.3f * storm, spread = Math.Min(0.24f, dt * 1.2f), was = 0;
+        Array.Clear(w.Gap); for (int j = 0; j < h.Length; j++) if (s.Pool[j] is >= 0 and var p) w.Gap[p] = Math.Max(w.Gap[p], w.Limit[j] - h[j]);
+        Array.Clear(w.Lead); for (int j = 0; j < h.Length; j++) if (s.Pool[j] is >= 0 and var p) w.Lead[p] = Math.Max(w.Lead[p], w.Limit[j] - h[j] - Heap(w, j));
         for (int j = 0; j < h.Length; j++)
         {
-            float top = w.Limit[j] * high, now = h[j];
-            if (now < top) h[j] = Math.Min(top, now + rate * (0.15f + 0.85f * s.Most[j] / 26) * Math.Min(1, (top - now) / 5 + 0.05f)); else h[j] = Math.Max(top, now - 6 * dt);
+            int pool = s.Pool[j]; float top = w.Limit[j] * (pool < 0 ? high : 1), now = h[j];
+            if (pool >= 0 && now >= Math.Min(top, s.Cover[j]))
+            {
+                // the places furthest below the wanted surface fill first; a big hollow takes about 12 minutes in calm weather
+                float gap = top - now, share = (gap - Heap(w, j)) / Math.Max(1, w.Lead[pool]), lead = MathF.Pow(Math.Clamp(share, 0, 1), 12);
+                h[j] = Math.Clamp(now + rate * Math.Max(1, s.Most[j] / 72) * lead * Math.Min(1, gap / 5 + 0.05f), 0, Math.Max(0, top));
+            }
+            else             if (now < top) h[j] = Math.Min(top, now + rate * (0.15f + 0.85f * s.Most[j] / 26) * Math.Min(1, (top - now) / 5 + 0.05f)); else h[j] = Math.Max(top, now - 6 * dt);
             // wiped edges slump into soft ones, but no snow creeps to where none may lie
             if (j > 0 && j + 1 < h.Length && s.Chain[j - 1] == s.Chain[j] && s.Chain[j + 1] == s.Chain[j])
             {
+                if (pool >= 0 && s.Basins[pool].Cup && now < 0.5f) { was = now; continue; } // nothing creeps up the walls of a cup
+                if (pool >= 0 && (now > s.Cover[j] + 1 || s.Basins[pool].Cup))
+                {
+                    // deep snow slumps towards the surface it should have; bare walls beside it do not pull it up
+                    float Short(int k, float at) => w.Limit[k] - at - (s.Pool[k] < 0 ? 0 : Heap(w, k)); float mine = Short(j, now), l = was < 0.5f || s.Pool[j - 1] != pool ? mine : Short(j - 1, was), r = h[j + 1] < 0.5f || s.Pool[j + 1] != pool ? mine : Short(j + 1, h[j + 1]);
+                    h[j] = Math.Clamp(h[j] + Math.Clamp(2 * mine - l - r, -8, 8) * spread, 0, Math.Max(h[j], top)); was = now; continue;
+                }
                 float bend = (was + h[j + 1] - 2 * now) - (w.Limit[j - 1] + w.Limit[j + 1] - 2 * w.Limit[j]) * Math.Min(1, now / Math.Max(1, w.Limit[j])); // the shape it should have does not count
                 h[j] = Math.Clamp(h[j] + bend * spread, 0, Math.Max(h[j], top));
             }
@@ -111,6 +128,12 @@ public sealed class WallSnow
             int j = _rng.Next(h.Length); float x = s.Place.X + s.X[j], y = s.Place.Y + s.Top[j] - h[j]; if (h[j] < 4 || _covers.Hidden(x, y)) continue;
             Take(w, j, 0.8f); _crumbs.Add(new Crumb { X = x, Y = y, VX = wind * 0.4f, VY = -60 - 100 * R(), Size = 1.3f + 1.7f * R(), Life = 0.9f, From = -1 });
         }
+    }
+
+    /// <summary>How much lower than in the middle the snow of a cup should still lie here: a heap that gets flatter as the cup fills.</summary>
+    static float Heap(Wall w, int j)
+    {
+        var b = w.Scene.Basins[w.Scene.Pool[j]]; if (!b.Cup) return 0; float u = (2 * w.Scene.X[j] - b.L - b.R) / (b.R - b.L); return w.Gap[b.Id] * 0.6f * (MathF.Sqrt(u * u + 0.02f) - 0.14f);
     }
 
     /// <summary>Takes snow off around a column, most in the middle. Returns how much came off.</summary>
@@ -179,7 +202,7 @@ public sealed class WallSnow
                     foreach (int j in s.At(at))
                     {
                         float h = w.H[j]; if (h < 0.2f || my < s.Top[j] - h - 12 || my > s.Bottom[j] + 12) continue; float near = 1 - (s.X[j] - mx) * (s.X[j] - mx) / (Radius * Radius); if (near <= 0) continue;
-                        float cut = Math.Min(h, near * each * touch * (2.2f + 6 * force + h * (0.10f + 1.7f * force))); w.H[j] = h - cut; w.Version = ++_versions;
+                        float cut = Math.Min(h, near * each * touch * (2.2f + 6 * force + Math.Min(h, 34) * (0.10f + 1.7f * force))); w.H[j] = h - cut; w.Version = ++_versions;
                         if (_crumbs.Count >= MaxCrumbs || R() > cut * 0.12f || _covers.Hidden(s.Place.X + s.X[j], s.Place.Y + s.Top[j] - h)) continue; float size = 1.8f + 4.2f * R();
                         _crumbs.Add(new Crumb { X = s.Place.X + s.X[j], Y = s.Place.Y + s.Top[j] - w.H[j], VX = Math.Clamp(dx / dt * 0.12f, -260, 260) * (0.5f + R()), VY = -40 - 90 * R() * (0.3f + force), Size = size, Rot = R() * 6, Life = 2.8f + R(), Power = 0.35f + size * 0.08f + 0.2f * force, Snow = 3, From = s.Chain[j] });
                     }
@@ -208,7 +231,7 @@ public sealed class WallSnow
             foreach (int j in s.At(x - s.Place.X))
             {
                 float y = s.Place.Y + s.Top[j] - w.H[j]; if (y0 > y || y1 < y || w.Limit[j] < 1 || _covers.Hidden(x, y)) continue;
-                if (w.H[j] < w.Limit[j]) w.H[j] = Math.Min(w.Limit[j], w.H[j] + 0.05f * size); return true; // drawn at the next tick
+                if (w.H[j] < w.Limit[j] && (s.Pool[j] < 0 || !s.Basins[s.Pool[j]].Cup)) w.H[j] = Math.Min(w.Limit[j], w.H[j] + 0.05f * size); return true; // drawn at the next tick
             }
         }
         return false;
