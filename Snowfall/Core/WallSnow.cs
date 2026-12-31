@@ -256,7 +256,7 @@ public sealed class WallSnow
             for (int j = 0; j < s.Count; j++)
             {
                 int l = j, r = j; for (int k = 0; k < 2; k++) { if (l > 0 && s.Chain[l - 1] == s.Chain[j]) l--; if (r + 1 < s.Count && s.Chain[r + 1] == s.Chain[j]) r++; }
-                to.Columns[j] = new WallColumn { X = s.X[j], Top = s.Top[j], Bottom = s.Bottom[j], Height = w.H[j], Shape = s.Id[j], Chain = s.Chain[j], Slope = l == r ? 0 : (Line(l) - Line(r)) / Math.Max(1, s.X[r] - s.X[l]), Sag = s.Sag[j] };
+                to.Columns[j] = new WallColumn { X = s.X[j], Top = s.Top[j], Bottom = s.Pool[j] >= 0 && s.Basins[s.Pool[j]].Cup ? Math.Min(s.Bottom[j], s.Top[j] + w.H[j]) : s.Bottom[j], Height = w.H[j], Shape = s.Id[j], Chain = s.Chain[j], Slope = l == r ? 0 : (Line(l) - Line(r)) / Math.Max(1, s.X[r] - s.X[l]), Sag = s.Sag[j] };
             }
         }
         if (opacity <= 0) return;

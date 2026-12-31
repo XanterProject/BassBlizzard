@@ -3,7 +3,7 @@
 // A bowl is { id, area: [[x, y], ...], level: y, walls: [[[x, y], ...], ...] } in pixels of the finished picture; docs/shape-map.md describes it.
 // mask() and parts() follow Snowfall/Core/Bowls.cs line by line.
 const Bowls = (() => {
-  const MOST = 64, NARROW = 8, STEP = 3, FAR = 100000, WALL = 1.5, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const MOST = 64, NARROW = 8, STEP = 3, LAP = 2, FAR = 100000, WALL = 1.5, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
   /** The pixels that may hold snow: inside the outline, not on a wall. */
   function mask({ area, walls = [] }, w, h) {
@@ -39,13 +39,14 @@ const Bowls = (() => {
     }
     for (const { x: l, runs } of all) {
       const n = runs.length, r = l + n; if (n < NARROW) continue; const cols = [], tall = Math.min(26, n * 0.07), seed = (l * 7 + Math.trunc(level)) % 100; let best = 0;
-      const add = (i, x) => {
-        const [t, b] = runs[i], at = l + i + 0.5, u = (2 * at - l - r) / n, hill = 1 - u * u;
-        const surface = Math.max(t, level + tall * 0.5 - hill * (tall + (n > 60 ? 1.6 * Math.sin(at * 0.045 + seed) + Math.sin(at * 0.11 + seed * 2) : 0))), most = Math.max(0, b - surface); best = Math.max(best, most); cols.push({ x, top: b, bottom: b, most, sag: 2 });
+      const add = (i, x, lap = LAP) => {
+        let [t, b] = runs[i], low = b; for (let k = Math.max(0, i - lap); k <= Math.min(n - 1, i + lap); k++) { t = Math.min(t, runs[k][0]); low = Math.max(low, runs[k][1]); } // laps a little over steep walls, so that no gap shows
+        const at = l + i + 0.5, u = (2 * at - l - r) / n, hill = 1 - u * u;
+        const surface = Math.max(t, level + tall * 0.5 - hill * (tall + (n > 60 ? 1.6 * Math.sin(at * 0.045 + seed) + Math.sin(at * 0.11 + seed * 2) : 0))), most = Math.max(0, b - surface); best = Math.max(best, most); cols.push({ x, top: b, bottom: low, most, sag: 2 });
       };
-      add(0, l - 1);
+      add(0, l - 1.5, 0);
       for (let i = 0; i < n; i++) if ((l + i) % STEP === 1 || i === 0 || i === n - 1 || Math.abs(runs[i][1] - runs[i - 1][1]) > 2 || Math.abs(runs[i][1] - runs[i + 1][1]) > 2) add(i, l + i + 0.5);
-      add(n - 1, r + 1); if (best >= 4) res.push({ id: bowl.id, l, r, cols });
+      add(n - 1, r + 1.5, 0); if (best >= 4) res.push({ id: bowl.id, l, r, cols });
     }
     return res;
   }

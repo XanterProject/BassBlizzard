@@ -36,7 +36,7 @@ public sealed class WallScene
     void Heap(Bowl b, Bowl.Part p, int chain, List<(float, float, float, float, float, byte, int, float, int)> to)
     {
         var pool = new Basin(Basins.Count, p.L, p.R, (int)b.Level, (int)p.Columns.Max(c => c.Bottom), (int)b.Level, true); Basins.Add(pool);
-        foreach (var c in p.Columns) to.Add((c.X, c.Bottom, c.Bottom, c.Most, 2, b.Id, chain, 0, pool.Id));
+        foreach (var c in p.Columns) to.Add((c.X, c.Top, c.Bottom, c.Most, 2, b.Id, chain, 0, pool.Id));
     }
 
     int Slot(float x) => Math.Clamp((int)(x / Step), 0, Map.Width / Step);

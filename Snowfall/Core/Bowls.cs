@@ -4,12 +4,12 @@ namespace Snowfall.Core;
 /// <summary>A place marked by hand that fills with snow up to a level: a closed outline and walls inside it, in pixels of the picture. Shapes with an id above Id stand in front of it.</summary>
 public sealed record Bowl(byte Id, (double X, double Y)[] Area, double Level, (double X, double Y)[][] Walls)
 {
-    /// <summary>One column of the snow of a bowl: the floor it stands on and how high it gets.</summary>
-    public readonly record struct Column(float X, float Bottom, float Most);
+    /// <summary>One column of the snow of a bowl: the floor it stands on, how far down it is drawn and how high it gets.</summary>
+    public readonly record struct Column(float X, float Top, float Bottom, float Most);
     /// <summary>One heap: walls divide a bowl into several.</summary>
     public sealed record Part(int L, int R, List<Column> Columns);
 
-    const int Most = 64, Narrow = 8, Step = 3; const double Far = 100_000, Wall = 1.5;
+    const int Most = 64, Narrow = 8, Step = 3, Lap = 2; const double Far = 100_000, Wall = 1.5;
 
     /// <summary>Reads the optional list of bowls. A broken entry is left out, the others stay.</summary>
     internal static Bowl[] Read(JsonElement header, int shapes)
@@ -78,14 +78,15 @@ public sealed record Bowl(byte Id, (double X, double Y)[] Area, double Level, (d
         foreach (var p in all)
         {
             int n = p.Runs.Count, L = p.X, R = p.X + n; if (n < Narrow) continue; var cols = new List<Column>(); double tall = Math.Min(26, n * 0.07), best = 0; int seed = (L * 7 + (int)Level) % 100;
-            void Add(int i, float x)
+            void Add(int i, float x, int lap = Lap)
             {
-                var (t, b) = p.Runs[i]; double at = L + i + 0.5, u = (2 * at - L - R) / n, hill = 1 - u * u;
-                double surface = Math.Max(t, Level + tall * 0.5 - hill * (tall + (n > 60 ? 1.6 * Math.Sin(at * 0.045 + seed) + Math.Sin(at * 0.11 + seed * 2) : 0))), most = Math.Max(0, b - surface); best = Math.Max(best, most); cols.Add(new Column(x, b, (float)most));
+                var (t, b) = p.Runs[i]; int low = b; for (int k = Math.Max(0, i - lap); k <= Math.Min(n - 1, i + lap); k++) { t = Math.Min(t, p.Runs[k].T); low = Math.Max(low, p.Runs[k].B); } // laps a little over steep walls, so that no gap shows
+                double at = L + i + 0.5, u = (2 * at - L - R) / n, hill = 1 - u * u;
+                double surface = Math.Max(t, Level + tall * 0.5 - hill * (tall + (n > 60 ? 1.6 * Math.Sin(at * 0.045 + seed) + Math.Sin(at * 0.11 + seed * 2) : 0))), most = Math.Max(0, b - surface); best = Math.Max(best, most); cols.Add(new Column(x, b, low, (float)most));
             }
-            Add(0, L - 1);
+            Add(0, L - 1.5f, 0);
             for (int i = 0; i < n; i++) if ((L + i) % Step == 1 || i == 0 || i == n - 1 || Math.Abs(p.Runs[i].B - p.Runs[i - 1].B) > 2 || Math.Abs(p.Runs[i].B - p.Runs[i + 1].B) > 2) Add(i, L + i + 0.5f);
-            Add(n - 1, R + 1); if (best >= 4) res.Add(new Part(L, R, cols));
+            Add(n - 1, R + 1.5f, 0); if (best >= 4) res.Add(new Part(L, R, cols));
         }
         return res;
     }
