@@ -12,7 +12,12 @@ async function send(name, c, map, extra = {}) {
   await fetch("/file/" + name, { method: "POST", body: file });
   await fetch("/case", { method: "POST", body: JSON.stringify({ name, w: map.w, h: map.h, kinds: map.kinds, hash: fnv(map.ids), same, ledges: ShapeMap.scene(map).map(l => ({ id: l.id, cols: l.cols.map(q => [q.x, q.top, q.bottom, q.most, q.sag]) })), ...extra }) });
 }
-const lines = (name, l, w = 800, h = 600, extra) => send(name, plain(w, h), ShapeMap.fromLines(l, w, h), extra);
+const lines = (name, l, w = 800, h = 600, extra, objects) => send(name, plain(w, h), ShapeMap.fromLines(l, w, h, objects), extra);
+/** Is there painted snow at these places? spots: [x, y, wanted] */
+function painted(l, objects, spots) {
+  const map = ShapeMap.fromLines(l, 800, 600, objects), c = document.createElement("canvas"); Snow.paint(c, map, ShapeMap.scene(map), 1); const px = c.getContext("2d").getImageData(0, 0, 800, 600).data;
+  for (const [x, y, want] of spots) if (px[(y * 800 + x) * 4 + 3] > 150 !== want) throw new Error(`snow at ${x}, ${y} should be ${want}`);
+}
 async function maps() {
   await lines("empty", []);
   await lines("one", [[[50, 100], [400, 100]]], 800, 600, { tops: [[50, 399, 100]] });
@@ -20,6 +25,13 @@ async function maps() {
   await lines("overlap", [[[50, 100], [700, 300]], [[60, 300], [690, 110]], [[100, 400], [500, 400]], [[100, 409], [500, 409]], [[-50, 500], [900, 520]], [[600, 450], [300, 450]], [[20, 560], [200, 560], [40, 580]]], 800, 600, { tops: [[100, 499, 400], [100, 499, 409], [300, 599, 450]] });
   await lines("rows", Array.from({ length: 20 }, (_, i) => [[30, 40 + i * 25], [700, 50 + i * 25]]));
   await lines("many", Array.from({ length: 300 }, (_, i) => [[10 + i % 10 * 78, 20 + (i / 10 | 0) * 19], [70 + i % 10 * 78, 20 + (i / 10 | 0) * 19]]));
+  // the foreground: snow leans on an object from both sides, never lies on it by itself, and does if a line runs on it
+  const tower = [[300, 150], [400, 150], [410, 450], [290, 450]], ball = Array.from({ length: 90 }, (_, i) => [400 + 150 * Math.cos(i * Math.PI / 45), 300 + 150 * Math.sin(i * Math.PI / 45)]), road = [[50, 300], [700, 300]], roof = [[302, 151], [398, 151]];
+  await lines("front", [road], 800, 600, { tops: [[50, 294, 300], [405, 699, 300]], most: 2 }, [tower]); painted([road], [tower], [[290, 290, true], [292, 285, true], [300, 290, false], [350, 290, false], [350, 146, false], [409, 290, true]]);
+  await lines("bare", [], 800, 600, { most: 0 }, [ball, tower]);
+  await lines("roof", [road, roof], 800, 600, { tops: [[302, 397, 151]], least: 3, most: 3 }, [tower]); painted([road, roof], [tower], [[350, 146, true], [350, 290, false]]);
+  await lines("crowd", [road], 800, 600, { least: 2, most: 4 }, Array.from({ length: 140 }, (_, i) => tower.map(([x, y]) => [x + i % 3, y])));
+  { const m = ShapeMap.fromLines([road, roof], 800, 600, [tower]), back = ShapeMap.objects(m), again = ShapeMap.fromLines([road, roof], 800, 600, back); let off = 0; m.ids.forEach((v, i) => { if (v !== again.ids[i]) off++; }); if (back.length !== 1 || off > 300) throw new Error(`an object read back differs in ${off} pixels, ${back.length} found`); }
   const ru = ShapeMap.fromLines([[[50, 100], [400, 100]]], 800, 600); ru.kinds = ["крыша ❄"]; await send("letters", plain(800, 600), ru);
 }
 async function pictures() {

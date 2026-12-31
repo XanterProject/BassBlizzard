@@ -108,18 +108,90 @@ const ShapeMap = (() => {
     close(); return res;
   }
 
-  /** Every line becomes a strip whose top is the line. Lower lines lie in front; a strip never covers the line of another one. */
-  function fromLines(lines, w, h) {
-    const all = lines.flatMap(l => runs(l, w, h)); for (const r of all) { let s = 0, n = 0; for (const v of r.y) if (v === v) { s += v; n++; } r.mean = s / n; }
-    all.sort((a, b) => a.mean - b.mean); const extra = Math.max(0, all.length - 255), kinds = all.slice(extra).map(() => "line"); if (extra) kinds[0] = "mixed";
-    all.forEach((r, i) => r.id = Math.max(1, i + 1 - extra));
-    const ids = new Uint8Array(w * h), by = Array.from({ length: w }, () => []); for (const r of all) r.y.forEach((y, i) => { if (y === y) by[r.x + i].push({ y, id: r.id }); });
-    by.forEach((c, x) => {
-      c.sort((a, b) => a.y - b.y); const keep = [];
-      for (const e of c) { const last = keep.at(-1); if (!last || e.y - last.y >= 3) keep.push(e); else if (e.id > last.id) keep[keep.length - 1] = e; }
-      keep.forEach((e, i) => { const n = keep[i + 1], end = Math.min(h, e.y + BAND, n ? n.y - (n.id > e.id ? 0 : 1) : h); for (let y = e.y; y < end; y++) ids[y * w + x] = e.id; });
+  const FRONT = "foreground", SLICE = 24, LIP = 8; // SLICE: narrower than the shortest ledge the program lays snow on (36)
+
+  /** Calls run(y, x0, x1) for every stretch of pixels inside a closed outline [[x, y], ...]; x1 is not included. */
+  function fill(p, w, h, run) {
+    let top = Infinity, low = -Infinity; for (const [, y] of p) { top = Math.min(top, y); low = Math.max(low, y); }
+    for (let y = Math.max(0, Math.ceil(top - 0.5)), last = Math.min(h - 1, Math.floor(low - 0.5)); y <= last; y++) {
+      const at = y + 0.5, hits = []; for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length]; if (a[1] <= at !== b[1] <= at) hits.push([a[0] + (b[0] - a[0]) * (at - a[1]) / (b[1] - a[1]), b[1] > a[1] ? 1 : -1]); }
+      hits.sort((a, b) => a[0] - b[0]); let turns = 0; for (let i = 0; i + 1 < hits.length; i++) { turns += hits[i][1]; if (turns) { const x0 = Math.max(0, Math.ceil(hits[i][0] - 0.5)), x1 = Math.min(w, Math.ceil(hits[i + 1][0] - 0.5)); if (x1 > x0) run(y, x0, x1); } }
+    }
+  }
+  function inside(p, x, y) { let turns = 0; for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length]; if (a[1] <= y !== b[1] <= y && a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) > x) turns += b[1] > a[1] ? 1 : -1; } return turns !== 0; }
+  /** Does the outline pass within r of the point? */
+  function beside(p, x, y, r) { return p.some((a, i) => { const b = p[(i + 1) % p.length], dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy, t = l ? clamp(((x - a[0]) * dx + (y - a[1]) * dy) / l, 0, 1) : 0; return Math.hypot(a[0] + dx * t - x, a[1] + dy * t - y) <= r; }); }
+
+  /** Which object of the foreground a line lies on: the front-most one that has nearly all of it inside or along its outline. -1: none, the line passes behind them. */
+  function owner(line, objects, h) {
+    if (!objects.length) return -1; const near = Math.max(6, h / 150), dots = []; for (let i = 0; i < line.length; i++) { const a = line[i], b = line[i + 1]; dots.push(a); if (b) { const n = Math.floor(Math.hypot(b[0] - a[0], b[1] - a[1]) / 6); for (let k = 1; k < n; k++) dots.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]); } }
+    for (let k = objects.length - 1; k >= 0; k--) { let out = 0; const most = dots.length * 0.15; for (const [x, y] of dots) if (!inside(objects[k], x, y) && !beside(objects[k], x, y, near) && ++out > most) break; if (out <= most) return k; }
+    return -1;
+  }
+
+  /** Every line becomes a strip whose top is the line. Lower lines lie in front; a strip never covers the line of another one.
+      objects: closed outlines of the foreground, the front-most last. Lines pass behind them, only those that lie on an object are in front of it.
+      An object gathers no snow by itself: it is cut into upright slices with two ids in turn, too narrow for a ledge. owners tells for each line whose it is. */
+  function fromLines(lines, w, h, objects = []) {
+    const ids = new Uint8Array(w * h), owners = lines.map(l => owner(l, objects, h)), groups = [-1, ...objects.keys()].map(k => {
+      const all = lines.flatMap((l, i) => owners[i] === k ? runs(l, w, h) : []); for (const r of all) { let s = 0, n = 0; for (const v of r.y) if (v === v) { s += v; n++; } r.mean = s / n; } return all.sort((a, b) => a.mean - b.mean);
     });
-    return { w, h, ids, kinds };
+    const front = groups.slice(1).reduce((s, g) => s + g.length, 0), own = objects.length * 2 + front <= 254, kinds = []; // own: every object has ids of its own; if they run out, all share two
+    const lay = (all, room) => {
+      const extra = Math.max(0, all.length - room), base = kinds.length; if (!all.length) return []; for (let i = extra; i < all.length; i++) kinds.push("line"); if (extra) kinds[base] = "mixed";
+      all.forEach((r, i) => r.id = base + Math.max(1, i + 1 - extra)); const by = Array.from({ length: w }, () => []), tops = []; for (const r of all) r.y.forEach((y, i) => { if (y === y) by[r.x + i].push({ y, id: r.id }); });
+      by.forEach((c, x) => {
+        c.sort((a, b) => a.y - b.y); const keep = [];
+        for (const e of c) { const last = keep.at(-1); if (!last || e.y - last.y >= 3) keep.push(e); else if (e.id > last.id) keep[keep.length - 1] = e; }
+        keep.forEach((e, i) => { const n = keep[i + 1], end = Math.min(h, e.y + BAND, n ? n.y - (n.id > e.id ? 0 : 1) : h); for (let y = e.y; y < end; y++) ids[y * w + x] = e.id; tops.push({ x, y: e.y, end, id: e.id }); });
+      });
+      return tops;
+    };
+    const cover = p => { const a = kinds.push(FRONT), b = kinds.push(FRONT); fill(p, w, h, (y, x0, x1) => { for (let x = x0; x < x1; x++) ids[y * w + x] = (x / SLICE | 0) & 1 ? b : a; }); };
+    const back = lay(groups[0], own ? 255 - objects.length * 2 - front : 253 - Math.min(front, 200)), behind = kinds.length;
+    if (own) objects.forEach((p, k) => { cover(p); lay(groups[k + 1], 255); });
+    else { const a = kinds.push(FRONT), b = kinds.push(FRONT); for (const p of objects) fill(p, w, h, (y, x0, x1) => { for (let x = x0; x < x1; x++) ids[y * w + x] = (x / SLICE | 0) & 1 ? b : a; }); lay(groups.slice(1).flat().sort((p, q) => p.mean - q.mean), 255 - kinds.length); }
+    if (objects.length) join(ids, w, h, back, behind);
+    return { w, h, ids, kinds, owners };
+  }
+
+  /** Lets the snow of lines behind the foreground reach right up to it, for the rules of lay() and end(). */
+  function join(ids, w, h, back, behind) {
+    const seen = (x, y, id) => x >= 0 && x < w && y >= 0 && y < h && ids[y * w + x] === id, front = (x, y) => x >= 0 && x < w && y >= 0 && y < h && ids[y * w + x] > behind;
+    // where the object begins just under the line, the strip stays thick enough to carry snow
+    for (const t of back) if (seen(t.x, t.y, t.id)) for (let y = t.y + 1, last = Math.min(t.end, t.y + LIP); y < last; y++) if (front(t.x, y)) ids[y * w + t.x] = t.id;
+    // a steep side of an object is a wall to lean on, even if it is not quite upright
+    for (const t of back) for (const way of [-1, 1]) {
+      if (!seen(t.x, t.y, t.id) || !front(t.x + way, t.y)) continue; let tall = 0; for (let k = 1; k <= 14; k++) if (front(t.x + way * 5, t.y - k)) tall++;
+      if (tall >= 11) for (let k = 1; k <= 14; k++) { const x = t.x + way * 2, y = t.y - k; if (x >= 0 && x < w && y >= 0 && ids[y * w + x] < t.id) ids[y * w + x] = t.id; }
+    }
+  }
+
+  /** The outlines of the objects in a map made by fromLines(), the front-most last. */
+  function objects({ ids, w, h, kinds }) {
+    const res = [];
+    for (let k = 0; k + 1 < kinds.length; k++) {
+      if (kinds[k] !== FRONT || kinds[k + 1] !== FRONT) continue; const a = k + 1, mask = new Uint8Array(w * h); let next = ++k + 1; while (next < kinds.length && kinds[next] !== FRONT) next++;
+      for (let i = 0; i < ids.length; i++) if (ids[i] === a || ids[i] === a + 1) mask[i] = 1;
+      for (let x = 0; x < w; x++) for (let y = h - 2; y >= 0; y--) { const i = y * w + x; if (!mask[i] && mask[i + w] && ids[i] > a + 1 && ids[i] <= next) mask[i] = 1; } // a line on the object hides a strip of it
+      res.push(...edges(mask, w, h));
+    }
+    return res;
+  }
+
+  /** Outer borders of the areas of a mask, along the pixels. */
+  function edges(mask, w, h) {
+    const at = (x, y) => x >= 0 && y >= 0 && x < w && y < h && mask[y * w + x], done = new Uint8Array(w * h), res = [], DX = [1, 0, -1, 0], DY = [0, 1, 0, -1];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if (!mask[y * w + x] || at(x, y - 1) || done[y * w + x]) continue; const p = []; let px = x, py = y, d = 0, area = 0; // corners, clockwise, the area on the right hand
+      do {
+        if (d === 0) done[py * w + px] = 1; p.push([px, py]); const nx = px + DX[d], ny = py + DY[d]; area += px * ny - nx * py; px = nx; py = ny;
+        const right = at(px + (d === 0 || d === 3 ? 0 : -1), py + (d === 0 || d === 1 ? 0 : -1)), left = at(px + (d === 0 || d === 1 ? 0 : -1), py + (d === 1 || d === 2 ? 0 : -1)); // the two pixels ahead
+        if (!right) d = (d + 1) % 4; else if (left) d = (d + 3) % 4;
+      } while (px !== x || py !== y || d !== 0);
+      if (area > 200) res.push(p);
+    }
+    return res;
   }
 
   // ---------- map -> snow, as in WallScene.cs ----------
@@ -178,5 +250,5 @@ const ShapeMap = (() => {
   /** All ledges that carry snow, back to front. */
   const scene = map => trace(map).filter(l => l.y.length >= SHORTEST).sort((a, b) => a.id - b.id).map(l => lay(map, l)).filter(Boolean);
 
-  return { png, encode, insert, read, runs, fromLines, trace, scene };
+  return { png, encode, insert, read, runs, fromLines, objects, owner, inside, beside, trace, scene, FRONT };
 })();

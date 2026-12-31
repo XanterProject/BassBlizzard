@@ -5,8 +5,10 @@
   const canvas = (w, h) => Object.assign(document.createElement("canvas"), { width: w, height: h });
 
   // The picture, the frame cut out of it, and the lines. Lines are kept in pixels of the original picture, so they stay on it when the frame moves.
+  // A line is { p, auto: found by the page }. An object of the foreground is one of them with `front`: p is its outline, closed; the later ones lie in front.
   let pic = null, name = "", W = 1920, H = 1080, cx = 0, cy = 0, zoom = 1, lines = [], past = [], ahead = [];
-  let frame = canvas(1, 1), contours = null, map = null, scene = [], bare = [], tool = "pen", stroke = null, mouse = null, dragging = null;
+  let frame = canvas(1, 1), contours = null, map = null, scene = [], bare = [], tool = "pen", stroke = null, mouse = null, dragging = null, space = false, ctrl = false, chain = null, fitted = true, above = new Set();
+  // space, ctrl: held down. chain: the broken line being drawn, { p: its points, parts: the way to each next one }. fitted: the whole picture is shown. above: lines that lie on an object
   const snow = canvas(1, 1); let grown = 1, growing = 0, flakes = [], eye = { z: 1, x: 0, y: 0 }; // eye: how the finished picture is shown on the stage
 
   // ---------- frame ----------
@@ -21,18 +23,18 @@
     f.imageSmoothingEnabled = Math.abs(s - 1) > 1e-6 || ox % 1 !== 0 || oy % 1 !== 0; f.imageSmoothingQuality = "high"; f.fillStyle = "#000"; f.fillRect(0, 0, W, H); f.drawImage(pic, ox, oy, W / s, H / s, 0, 0, W, H); contours = null;
     const blurry = s > 1.05; $("soft").hidden = !blurry; if (blurry) $("soft").textContent = `Картинка маловата для ${W}×${H}: придётся увеличить в ${s.toFixed(1).replace(".", ",")} раза, будет мягче.`;
   }
-  let later = 0; function frameChanged() { keepInside(); show(); clearTimeout(later); later = setTimeout(settle, 160); } // the exact frame is cut once the hand rests
-  function settle() { clearTimeout(later); later = 0; cut(); rebuild(); }
+  let later = 0; function frameChanged() { clearTimeout(ready); keepInside(); show(); clearTimeout(later); later = setTimeout(settle, 160); } // the exact frame is cut once the hand rests
+  let ready = 0; function settle() { clearTimeout(later); later = 0; cut(); rebuild(); clearTimeout(ready); if (pic) ready = setTimeout(look, 250); } // contours are found in advance, so that the first stroke does not wait
 
-  function resize(w, h, keepEye) { W = w; H = h; if (!pic) return; settle(); if (!keepEye) fit(); }
+  function resize(w, h, keepEye) { finish(); W = w; H = h; if (!pic) return; settle(); if (!keepEye) fit(); }
 
   // ---------- lines ----------
   function rebuild() {
-    map = ShapeMap.fromLines(lines.map(l => toFrame(l.p)), W, H); scene = ShapeMap.scene(map);
-    const holds = new Uint8Array(256); for (const l of scene) holds[l.id] = 1; bare = map.kinds.map((_, i) => !holds[i + 1]);
-    const n = scene.length, idle = bare.filter(Boolean).length; // a line may cross itself or the border, so ledges are counted, not lines
-    $("count").textContent = !lines.length ? "Пока ни одной линии." : !n ? "В кадре снегу пока не на что лечь." : `Снег ляжет на ${n} ${plural(n, "поверхность", "поверхности", "поверхностей")}.` + (idle ? " Пунктирные линии останутся голыми: они слишком крутые или короткие." : "");
-    $("undo").disabled = !past.length; $("redo").disabled = !ahead.length; $("clear").disabled = !lines.length; $("save").disabled = !n;
+    const plain = lines.filter(l => !l.front), things = lines.filter(l => l.front); map = ShapeMap.fromLines(plain.map(l => toFrame(l.p)), W, H, things.map(l => toFrame(l.p))); scene = ShapeMap.scene(map);
+    above = new Set(plain.filter((_, i) => map.owners[i] >= 0)); const holds = new Uint8Array(256), used = new Uint8Array(256); for (const l of scene) holds[l.id] = 1; if (things.length) for (const v of map.ids) used[v] = 1; else used.fill(1); bare = map.kinds.map((_, i) => !holds[i + 1]);
+    const n = scene.length, idle = bare.filter((b, i) => b && used[i + 1] && map.kinds[i] !== ShapeMap.FRONT).length; // a line may cross itself or the border, so ledges are counted, not lines
+    $("count").textContent = !plain.length ? "Пока ни одной линии." : !n ? "В кадре снегу пока не на что лечь." : `Снег ляжет на ${n} ${plural(n, "поверхность", "поверхности", "поверхностей")}.` + (idle ? " Пунктирные линии останутся голыми: они слишком крутые или короткие." : "");
+    $("undo").disabled = !past.length && !chain; $("redo").disabled = !ahead.length; $("clear").disabled = !lines.length; $("save").disabled = !n;
     if ($("snow").checked) Snow.paint(snow, map, scene, grown); show();
   }
   const plural = (n, one, few, many) => n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? few : many;
@@ -63,7 +65,7 @@
   function without(old, fresh) {
     const tops = fresh.flatMap(l => ShapeMap.runs(l, W, H)), res = [];
     for (const l of old) {
-      const f = toFrame(l.p); let parts = [], now = [], cutOff = false;
+      if (l.front) { res.push(l); continue; } const f = toFrame(l.p); let parts = [], now = [], cutOff = false;
       const near = ([x, y]) => tops.some(t => { const v = t.y[Math.round(x) - t.x]; return v !== undefined && Math.abs(v - y) < 9; });
       const flush = () => { if (now.length > 1) parts.push(now); now = []; };
       for (let i = 0; i < f.length; i++) {
@@ -76,35 +78,102 @@
   }
 
   const look = () => contours ??= Contours.analyse(frame);
-  /** Splits a stroke where it turns back, takes the tremble out and lets it stick to the picture. */
-  function tidy(p) {
-    const res = [], straight = p.length === 2;
+  /** How far the pencil's magnet reaches, in pixels of the picture. */
+  const force = () => tool !== "front" ? +$("magnet").value : $("hold").checked ? +$("magnet").value || 60 : 0, hold = () => force() ? clamp((6 + 0.2 * force()) / eye.z, 5, 48) : 0;
+  /** What a stroke becomes: split where it turns back, without tremble, stuck to the picture. Also drawn while the hand still moves, so nothing jumps at the end. */
+  function tidy({ p, straight, pin }) {
+    const res = [], pull = straight ? 0 : +$("magnet").value / 100, round = straight ? 0 : clamp(Math.round((3 + $("smooth").value * 0.1) / eye.z), 2, 40), free = [];
+    for (let i = 1; i < p.length; i++) if (p[i][2]) { const a = Math.min(p[i - 1][0], p[i][0]), b = Math.max(p[i - 1][0], p[i][0]), last = free.at(-1); if (last && a <= last[1] && b >= last[0]) { last[0] = Math.min(last[0], a); last[1] = Math.max(last[1], b); } else free.push([a, b]); }
     for (const r of ShapeMap.runs(p, W, H)) {
-      const y = [...r.y].map((v, i, all) => v === v ? v : clamp(p[0][1], 1, H - 1)); if (y.length < 8) continue;
-      let l = Contours.simple(Contours.soft(y, straight ? 0 : 7).map((v, i) => [r.x + i + 0.5, v]), 0.4); if (!straight && $("stick").checked) l = Contours.snap(look(), l, clamp(12 / eye.z, 5, 32)); res.push(l);
+      const y = [...r.y].map(v => v === v ? v : clamp(p[0][1], 1, H - 1)); if (y.length < 8) continue;
+      let l = Contours.simple(Contours.soft(y, round).map((v, i) => [r.x + i + 0.5, v]), 0.4);
+      if (pull) l = Contours.snap(look(), l, hold(), 0.6 + 0.8 * pull, free.length ? x => free.some(f => x >= f[0] && x <= f[1]) : null);
+      if (pin && !res.length) l = bend(l, Math.abs(l[0][0] - pin[0]) > Math.abs(l.at(-1)[0] - pin[0]), pin[1]); res.push(l);
     }
     return res;
   }
 
+  /** Brings one end of a left-to-right line to the height y; the rest follows less and less. */
+  function bend(l, right, y) {
+    const q = right ? l.slice().reverse() : l.slice(), x0 = q[0][0], off = y - q[0][1], far = 40, k = q.findIndex(t => Math.abs(t[0] - x0) > far);
+    if (k > 0) { const [ax, ay] = q[k - 1], [bx, by] = q[k], x = x0 + Math.sign(bx - x0) * far; q.splice(k, 0, [x, ay + (by - ay) * (x - ax) / (bx - ax)]); }
+    const res = q.map(([x, v]) => [x, v + off * Math.max(0, 1 - Math.abs(x - x0) / far)]); return right ? res.reverse() : res;
+  }
+
+  const NEAR = 10; // how close to the end of a line, in pixels of the screen, counts as "on it"
+  /** The end of an existing line under the point, or null. */
+  function tail(p) { let best = NEAR / eye.z, res = null; for (const l of lines) { if (l.front) continue; const f = toFrame([l.p[0], l.p.at(-1)]); for (const q of f) { const d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d < best) { best = d; res = q; } } } return res; }
+
+  /** New lines grow together with the old ones they start or end at, so that the snow lies in one piece. */
+  function weld(old, fresh) {
+    const things = old.filter(l => l.front), rest = old.filter(l => !l.front).map(l => { const f = toFrame(l.p); return { l, f: f[0][0] <= f.at(-1)[0] ? f : f.reverse() }; }), near = NEAR / eye.z;
+    const res = fresh.map(p => {
+      for (const right of [false, true]) {
+        const own = right ? p.at(-1) : p[0]; let at = -1, best = Infinity;
+        rest.forEach(({ f }, i) => { const q = right ? f[0] : f.at(-1), gap = right ? q[0] - own[0] : own[0] - q[0], off = Math.abs(q[1] - own[1]); if (gap > -3 && gap < near + 5 && off < near && gap + off < best) { best = gap + off; at = i; } });
+        if (at < 0) continue; const [{ f }] = rest.splice(at, 1); p = right ? bend(p, true, f[0][1]).concat(f) : f.concat(bend(p, false, f.at(-1)[1]));
+      }
+      return { p: toPicture(p) };
+    });
+    return things.concat(rest.map(r => r.l), res);
+  }
+
+  // ---------- foreground ----------
+  /** The outline a stroke of the foreground tool makes; it is closed by a straight line. */
+  function outline({ p }) { const pull = force() / 100; return Contours.hug(look(), p, hold(), 0.6 + 0.8 * pull, clamp((3 + $("smooth").value * 0.1) / eye.z, 2, 40)); }
+  function enclose(p) {
+    let area = 0; p.forEach(([x, y], i) => { const q = p[(i + 1) % p.length]; area += x * q[1] - q[0] * y; });
+    if (p.length < 3 || Math.abs(area) / 2 * eye.z ** 2 < 80) { $("hint").textContent = "Слишком маленький контур. Обведи предмет целиком."; show(); return; }
+    // lines found before that run along the object are the snow on it: a new search must not take them away
+    const next = lines.map(l => l.auto && ShapeMap.owner(toFrame(l.p), [p], H) === 0 ? { p: l.p } : l); change(next.concat({ p: toPicture(p), front: true })); $("hint").textContent = HINTS.front;
+  }
+  /** The objects a circle touches. */
+  const touched = (p, r) => lines.filter(l => { if (!l.front) return false; const f = toFrame(l.p); return ShapeMap.inside(f, ...p) || ShapeMap.beside(f, ...p, r); });
+
+  // ---------- broken line ----------
+  const sticky = e => $("hold").checked !== !!e?.altKey;
+  /** The next point under the cursor: level or at 45 degrees with Shift, on the end of a line, on an edge. */
+  function spot(p, e) {
+    const last = chain?.p.at(-1); if (e.shiftKey && last) return level(last, p); if (tool === "front") return closes(p) ? chain.p[0] : sticky(e) ? Contours.nudge(look(), p, 8 / eye.z) : p; const end = tail(p); if (end) return end; return sticky(e) ? Contours.touch(look(), p, 9 / eye.z) : p;
+  }
+  const leg = (a, b, e) => sticky(e) && !e.shiftKey ? tool === "front" ? Contours.skirt(look(), a, b) : Contours.route(look(), a, b) : [a, b];
+  /** Is the cursor back on the first point of an outline? */
+  const closes = p => chain?.front && chain.p.length > 2 && Math.hypot(p[0] - chain.p[0][0], p[1] - chain.p[0][1]) * eye.z < 9;
+  function level([x, y], p) { const dx = p[0] - x, dy = p[1] - y, a = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * Math.PI / 4, l = dx * Math.cos(a) + dy * Math.sin(a); return [x + l * Math.cos(a), y + l * Math.sin(a)]; }
+  function add(p, e, front = false) {
+    if (!chain) { chain = { p: [spot(p, e)], parts: [], front, keys: e }; $("undo").disabled = false; return; } const last = chain.p.at(-1); if (Math.hypot(p[0] - last[0], p[1] - last[1]) * eye.z < 6 || closes(p)) { finish(); return; } // the second half of a double click, too
+    const q = spot(p, e); chain.parts.push(leg(last, q, e)); chain.p.push(q);
+  }
+  function shorter() { chain.p.pop(); chain.parts.pop(); if (!chain.p.length) { chain = null; $("undo").disabled = !past.length; } show(); }
+  function finish() {
+    if (chain?.front && chain.parts.length) { const c = chain, end = c.p.length > 2 ? leg(c.p.at(-1), c.p[0], c.keys) : []; chain = null; enclose(c.parts.flatMap(l => l.slice(0, -1)).concat(end.length ? end.slice(0, -1) : [c.p.at(-1)])); return; }
+    const c = chain; chain = null; if (!c?.parts.length) { show(); return; } const fresh = []; let way = 0;
+    for (const l of c.parts) { const w = Math.sign(l.at(-1)[0] - l[0][0]); if (!fresh.length || w && way && w !== way) { fresh.push(l.slice()); way = w; } else { fresh.at(-1).push(...l.slice(1)); way ||= w; } } // a line goes one way
+    const ok = fresh.map(l => l[0][0] <= l.at(-1)[0] ? l : l.reverse()).filter(l => l.at(-1)[0] - l[0][0] >= 8); if (ok.length) change(weld(without(lines, ok), ok)); else show();
+  }
+
   function search() {
-    if (later) settle(); const found = Contours.find(look(), +$("more").value), own = lines.filter(l => !l.auto), fresh = found.lines, note = $("found"), n = fresh.length;
+    finish(); if (later) settle(); const found = Contours.find(look(), +$("more").value), own = lines.filter(l => !l.auto), fresh = found.lines, note = $("found"); let n = fresh.length;
     // what the user drew stays, and wins where both follow the same edge
-    let auto = fresh.map(p => ({ p: toPicture(p), auto: true })); if (own.length) auto = without(auto, own.map(l => toFrame(l.p)));
-    if (auto.length || lines.length !== own.length) change(own.concat(auto));
+    let auto = fresh.map(p => ({ p: toPicture(p), auto: true })); if (own.length) auto = without(auto, own.filter(l => !l.front).map(l => toFrame(l.p)));
+    const things = own.filter(l => l.front).map(l => toFrame(l.p)); if (things.length) auto = auto.filter(l => ShapeMap.owner(toFrame(l.p), things, H) < 0); // an object gets snow only from the user
+    if (things.length) n = auto.length; if (auto.length || lines.length !== own.length) change(own.concat(auto));
     note.hidden = false;
     if (found.busy && n < 6) note.textContent = n ? `Картинка слишком пёстрая: много мелких деталей, уверенно нашлось только ${n}. Дорисуй остальное карандашом.` : "Картинка слишком пёстрая: в траве, листве и толпе ровных краёв не разобрать. Проведи линии карандашом, где хочется снега.";
     else if (!n) note.textContent = "Чётких краёв не нашлось. Сдвинь ползунок к «побольше» или проведи линии карандашом.";
     else note.textContent = `Нашлось: ${n}.` + (found.busy ? " Картинка пёстрая, поэтому часть может быть мимо." : "") + " Лишнее убери ластиком, недостающее дорисуй.";
+    if (folded()) $("hint").textContent = note.textContent;
   }
 
   // ---------- stage ----------
   const ratio = () => devicePixelRatio || 1;
-  function fit() { const w = view.clientWidth, h = view.clientHeight, pad = pic ? 22 : 0; eye.z = pic ? Math.min((w - pad * 2) / W, (h - pad * 2) / H) : Math.max(w / W, h / H); eye.x = (w - W * eye.z) / 2; eye.y = pic ? (h - H * eye.z) / 2 : h - H * eye.z; show(); }
+  function zoomed(z, [x, y] = [(view.clientWidth / 2 - eye.x) / eye.z, (view.clientHeight / 2 - eye.y) / eye.z]) { z = clamp(z, 0.1, 12); eye.x += x * (eye.z - z); eye.y += y * (eye.z - z); eye.z = z; fitted = false; show(); }
+  function fit() { fitted = true; const w = view.clientWidth, h = view.clientHeight, pad = pic ? 22 : 0; eye.z = pic ? Math.min((w - pad * 2) / W, (h - pad * 2) / H) : Math.max(w / W, h / H); eye.x = (w - W * eye.z) / 2; eye.y = pic ? (h - H * eye.z) / 2 : h - H * eye.z; show(); }
   const at = e => { const b = view.getBoundingClientRect(); return [(e.clientX - b.left - eye.x) / eye.z, (e.clientY - b.top - eye.y) / eye.z]; };
   let asked = 0; function show() { asked ||= requestAnimationFrame(draw); }
 
   function draw(now) {
-    asked = 0; const r = ratio(), w = Math.round(view.clientWidth * r), h = Math.round(view.clientHeight * r); if (view.width !== w || view.height !== h) { view.width = w; view.height = h; }
+    asked = 0; $("percent").textContent = Math.round(eye.z * ratio() * 100) + " %"; const r = ratio(), w = Math.round(view.clientWidth * r), h = Math.round(view.clientHeight * r); if (view.width !== w || view.height !== h) { view.width = w; view.height = h; }
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, w, h); g.setTransform(eye.z * r, 0, 0, eye.z * r, eye.x * r, eye.y * r); g.imageSmoothingEnabled = eye.z * r < 2; g.imageSmoothingQuality = "high";
     if (later) { const [ox, oy] = origin(), s = scale(); g.fillRect(0, 0, W, H); g.drawImage(pic, ox, oy, W / s, H / s, 0, 0, W, H); } else g.drawImage(frame, 0, 0);
     g.save(); g.beginPath(); g.rect(0, 0, W, H); g.clip(); const winter = !pic || $("snow").checked;
@@ -113,8 +182,18 @@
       g.drawImage(snow, 0, 0); if (!still) fall(now);
     }
     if (pic && $("lines").checked) overlay(); g.restore();
-    if (stroke && stroke.p.length > 1) path([stroke.p], "#ff4b33", false);
-    if (mouse && tool === "erase") { g.beginPath(); g.arc(...mouse, +$("rubber").value / eye.z, 0, 7); g.lineWidth = 3 / eye.z; g.strokeStyle = "#0009"; g.stroke(); g.lineWidth = 1.5 / eye.z; g.strokeStyle = "#fff"; g.stroke(); }
+    if (stroke && tool !== "erase" && stroke.p.length > 1) {
+      if (tool === "front") { stroke.live ??= outline(stroke); thing(stroke.live, true); }
+      else { if (!stroke.live) { const l = tidy(stroke); stroke.live = l.length ? l : [stroke.p]; } path(stroke.live, "#ff4b33", false); }
+      if ((tool === "pen" || tool === "front") && mouse) { g.beginPath(); g.moveTo(...stroke.p.at(-1)); g.lineTo(...mouse); g.lineWidth = 1.5 / eye.z; g.strokeStyle = "#fffc"; g.stroke(); }
+    }
+    if (chain) {
+      const parts = chain.parts.slice(), from = chain.p.at(-1); let to = null; if (mouse && !dragging && !space && Math.hypot(mouse[0] - from[0], mouse[1] - from[1]) * eye.z >= 6) { to = spot(mouse, chain.keys ?? {}); parts.push(leg(from, to, chain.keys ?? {})); }
+      if (chain.front) { if (parts.length) thing(parts.flat(), true); } else if (parts.length) path(parts, "#ff4b33", false); for (const q of to ? [...chain.p, to] : chain.p) { g.beginPath(); g.arc(...q, 4.5 / eye.z, 0, 7); g.fillStyle = "#fff"; g.fill(); g.lineWidth = 2 / eye.z; g.strokeStyle = "#1f2430"; g.stroke(); }
+    }
+    if (mouse && ctrl && (tool === "pen" || tool === "front") && !stroke) { g.beginPath(); g.arc(...mouse, hold(), 0, 7); g.lineWidth = 3 / eye.z; g.strokeStyle = "#0009"; g.stroke(); g.lineWidth = 1.5 / eye.z; g.strokeStyle = "#fff"; g.stroke(); }
+    if (mouse && !dragging && !space && ["pen", "line", "poly"].includes(tool) && $("lines").checked) { const q = tail(mouse); if (q) { g.beginPath(); g.arc(...q, 8 / eye.z, 0, 7); g.lineWidth = 5 / eye.z; g.strokeStyle = "#0009"; g.stroke(); g.lineWidth = 2.5 / eye.z; g.strokeStyle = "#fff"; g.stroke(); } }
+    if (mouse && tool === "erase" && !space && !dragging) { g.beginPath(); g.arc(...mouse, +$("rubber").value / eye.z, 0, 7); g.lineWidth = 3 / eye.z; g.strokeStyle = "#0009"; g.stroke(); g.lineWidth = 1.5 / eye.z; g.strokeStyle = "#fff"; g.stroke(); }
     if (winter && !still && !document.hidden || growing) show();
   }
 
@@ -122,10 +201,17 @@
     g.beginPath(); for (const l of list) l.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.lineJoin = g.lineCap = "round"; g.setLineDash(dashed ? [7 / eye.z, 6 / eye.z] : []);
     g.lineWidth = 5 / eye.z; g.strokeStyle = dashed ? "#0008" : "#fff"; g.stroke(); g.lineWidth = 2.4 / eye.z; g.strokeStyle = color; g.stroke(); g.setLineDash([]);
   }
-  function overlay() {
-    const good = [], idle = []; if (later) good.push(...lines.map(l => toFrame(l.p)));
-    else for (const l of lines.map(l => toFrame(l.p))) (holding(l) ? good : idle).push(l);
-    path(good, "#ff4b33", false); path(idle, "#ffd0c8", true);
+  /** An object of the foreground: tinted, with a thin outline. */
+  function thing(p, open, doomed) {
+    g.beginPath(); p.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); if (!open) g.closePath(); g.fillStyle = doomed ? "#ff4b3370" : "#35c8ff59"; g.fill(); g.lineJoin = g.lineCap = "round";
+    g.lineWidth = 4 / eye.z; g.strokeStyle = "#0009"; g.stroke(); g.lineWidth = 2 / eye.z; g.strokeStyle = doomed ? "#ff9d8f" : "#7fe0ff"; g.stroke();
+    if (open) { g.beginPath(); g.moveTo(...p.at(-1)); g.lineTo(...p[0]); g.setLineDash([5 / eye.z, 5 / eye.z]); g.stroke(); g.setLineDash([]); }
+  }
+  function overlay() { // lines behind the objects, the objects, lines on them
+    for (const on of [false, true]) {
+      const good = [], idle = []; for (const l of lines) if (!l.front && above.has(l) === on) { const f = toFrame(l.p); (later || holding(f) ? good : idle).push(f); }
+      path(good, "#ff4b33", false); path(idle, "#ffd0c8", true); if (!on) for (const l of lines) if (l.front) thing(toFrame(l.p), false, stroke?.doomed?.has(l) && lines === stroke.was);
+    }
   }
   /** Does any snow lie along this line? */
   function holding(l) { for (const r of ShapeMap.runs(l, W, H)) for (let i = 2; i < r.y.length; i += 6) { const y = r.y[i]; if (y === y) { const id = map.ids[y * W + r.x + i]; if (id && !bare[id - 1]) return true; } } return false; }
@@ -137,47 +223,81 @@
   }
 
   // ---------- mouse ----------
-  const HINTS = { pen: "Веди вдоль верхнего края, примерно: линия сама ляжет на контур. Колесо приближает, правая кнопка двигает.", line: "Протяни прямую от края до края.", erase: "Проведи по лишним линиям. Размер: клавиши [ и ].", move: "Тащи картинку, колесо меняет масштаб в кадре." };
-  function pick(t) { tool = t; stroke = null; for (const b of $("tools").children) { b.setAttribute("role", "radio"); b.setAttribute("aria-checked", b.dataset.tool === t); } $("hint").textContent = HINTS[t]; view.style.cursor = t === "move" ? "grab" : t === "erase" ? "none" : "crosshair"; if (t !== "move") $("lines").checked = true; show(); }
+  const HINTS = {
+    pen: "Веди вдоль верхнего края, линия ляжет сама. Alt: без магнита. Начни с конца линии, чтобы продолжить её.", line: "Протяни прямую от края до края. Shift: ровно по горизонтали, вертикали или под 45°.",
+    poly: "Щёлкай по точкам. Двойной щелчок или Enter закончит, Backspace уберёт точку, Esc бросит.",
+    front: "Обведи предмет с зажатой кнопкой или щёлкай по точкам, и снег уйдёт за него. Замыкают контур первая точка, двойной щелчок или Enter.",
+    erase: "Проведи по лишним линиям или щёлкни по предмету. Ctrl и колесо меняют размер.", hand: "Тащи картинку. Колесо приближает. С любым инструментом то же делает зажатый пробел.", move: "Тащи картинку и крути колесо: так выбирают, что попадёт на обои." };
+  function cursor() { view.style.cursor = dragging ? "grabbing" : space || tool === "hand" ? "grab" : tool === "move" ? "move" : tool === "erase" ? "none" : "crosshair"; }
+  function pick(t) {
+    finish(); tool = t; stroke = null; for (const b of document.querySelectorAll("[data-tool]")) b.setAttribute("aria-pressed", b.dataset.tool === t); for (const o of $("options").children) o.hidden = !o.dataset.for.split(" ").includes(t);
+    $("hint").textContent = HINTS[t]; cursor(); if (t !== "move" && t !== "hand") $("lines").checked = true; show();
+  }
 
   view.addEventListener("pointerdown", e => {
-    if (!pic || dragging || stroke) return; view.setPointerCapture(e.pointerId); const p = at(e); $("hint").textContent = "";
-    if (e.button === 1 || e.button === 2) { dragging = { eye: true, x: e.clientX, y: e.clientY }; e.preventDefault(); return; } if (e.button) return;
-    if (tool === "move") { dragging = { x: e.clientX, y: e.clientY }; view.style.cursor = "grabbing"; return; }
-    if (later) settle(); stroke = { p: [p], from: p, was: lines }; if (tool === "erase") wipe(p, p); show();
+    if (!pic || dragging || stroke) return; view.setPointerCapture(e.pointerId); const p = at(e); mouse = p;
+    if (e.button === 1 || e.button === 2 || !e.button && (space || tool === "hand")) { dragging = { eye: true, x: e.clientX, y: e.clientY }; cursor(); e.preventDefault(); return; } if (e.button) return;
+    if (tool === "move") { dragging = { x: e.clientX, y: e.clientY }; cursor(); return; }
+    if (later) settle(); if (tool === "poly" || chain?.front) { add(p, e, tool === "front"); if (chain) chain.keys = e; show(); return; } if (tool === "erase") {
+      // pressed on an object: it goes, and the lines behind it stay; but first the snow lines on it
+      const r = +$("rubber").value / eye.z, under = lines.filter(l => l.front && ShapeMap.inside(toFrame(l.p), ...p)).at(-1), on = under ? new Set(lines.filter(l => above.has(l))) : null, only = under && ![...on].some(l => erase(toFrame(l.p), p, p, r));
+      stroke = { p: [p], was: lines, only, on, doomed: new Set(only ? [under] : []) }; wipe(p, p); } else if (tool === "front") stroke = { p: [p], from: p, was: lines, click: true }; else { const pin = e.altKey ? null : tail(p), from = pin ?? p; stroke = { p: [from], from, pin, was: lines, straight: tool === "line" }; } show();
   });
   view.addEventListener("pointermove", e => {
-    if (!pic) return; mouse = at(e);
+    if (!pic) return; mouse = at(e); if (chain) chain.keys = e; ctrl = e.ctrlKey;
     if (dragging) {
       const dx = e.clientX - dragging.x, dy = e.clientY - dragging.y; dragging.x = e.clientX; dragging.y = e.clientY;
-      if (dragging.eye) { eye.x += dx; eye.y += dy; } else { const s = scale() * eye.z; cx -= dx / s; cy -= dy / s; frameChanged(); }
-    } else if (stroke) for (const q of e.getCoalescedEvents?.()?.length ? e.getCoalescedEvents() : [e]) {
-      const p = at(q), last = stroke.p.at(-1);
-      if (tool === "erase") { wipe(last, p); stroke.p = [p]; } else if (tool === "line" || e.shiftKey) stroke.p = [stroke.from, p]; else if (Math.hypot(p[0] - last[0], p[1] - last[1]) * eye.z >= 1.5) stroke.p.push(p);
-    }
+      if (dragging.eye) { eye.x += dx; eye.y += dy; fitted = false; } else { const s = scale() * eye.z; cx -= dx / s; cy -= dy / s; frameChanged(); }
+    } else if (stroke) { if (stroke.click && Math.hypot(mouse[0] - stroke.from[0], mouse[1] - stroke.from[1]) * eye.z > 5) stroke.click = false; for (const q of e.getCoalescedEvents?.()?.length ? e.getCoalescedEvents() : [e]) {
+      const p = at(q); if (tool === "erase") { wipe(stroke.p.at(-1), p); stroke.p = [p]; } else if (tool === "line" || e.shiftKey && tool !== "front") { stroke.p = [stroke.from, tool === "line" && e.shiftKey ? level(stroke.from, p) : p]; stroke.straight = true; stroke.live = null; }
+      else { if (stroke.straight) { stroke.straight = false; stroke.p = [stroke.from]; } follow(p, e.altKey); }
+    } }
     show();
   });
-  function wipe(a, b) { const r = +$("rubber").value / eye.z; let hit = false; const next = lines.flatMap(l => { const parts = erase(toFrame(l.p), a, b, r); if (!parts) return [l]; hit = true; return parts.map(p => ({ p: toPicture(p), auto: l.auto })); }); if (hit) lines = next; }
+  /** The pencil is pulled by the cursor on a short string: a trembling hand moves only the string. */
+  function follow(p, free, all) {
+    const last = stroke.p.at(-1), d = Math.hypot(p[0] - last[0], p[1] - last[1]), slack = all ? 0 : $("smooth").value * 0.35 / eye.z; if ((d - slack) * eye.z < 1.5) return;
+    const t = 1 - slack / d; stroke.p.push([last[0] + (p[0] - last[0]) * t, last[1] + (p[1] - last[1]) * t, free]); stroke.live = null;
+  }
+  function wipe(a, b) { if (stroke.only) return; const r = +$("rubber").value / eye.z; let hit = false; for (const l of touched(b, r)) stroke.doomed.add(l); const next = lines.flatMap(l => { if (l.front || stroke.on && !stroke.on.has(l)) return [l]; const parts = erase(toFrame(l.p), a, b, r); if (!parts) return [l]; hit = true; return parts.map(p => { const q = { p: toPicture(p), auto: l.auto }; stroke.on?.add(q); return q; }); }); if (hit) lines = next; }
   function up(e) {
-    const s = stroke; stroke = null; if (dragging) { dragging = null; view.style.cursor = tool === "move" ? "grab" : view.style.cursor; if (later) settle(); } if (!s) return;
+    const s = stroke; stroke = null; if (dragging) { dragging = null; cursor(); if (later) settle(); } if (!s) return;
     if (e.type === "pointercancel") { lines = s.was; rebuild(); return; }
-    if (tool === "erase") { if (lines !== s.was) { const next = lines; lines = s.was; change(next); } return; }
-    const fresh = tidy(s.p); if (fresh.length) change(without(lines, fresh).concat(fresh.map(p => ({ p: toPicture(p) })))); else show();
+    if (tool === "erase") { if (lines === s.was && s.doomed.size) lines = lines.filter(l => !s.doomed.has(l)); /* a stroke that took lines spares the objects under them */ if (lines !== s.was) { const next = lines; lines = s.was; change(next); } return; }
+    if (!s.straight) { stroke = s; follow(at(e), e.altKey, true); stroke = null; }
+    if (tool === "front") { if (s.click) { add(s.from, e, true); if (chain) chain.keys = e; show(); } else enclose(outline(s)); return; }
+    const fresh = tidy(s); if (!fresh.length) { show(); return; } const old = without(lines, fresh); change(e.altKey ? old.concat(fresh.map(p => ({ p: toPicture(p) }))) : weld(old, fresh));
   }
   view.addEventListener("pointerup", up); view.addEventListener("pointercancel", up); view.addEventListener("pointerleave", () => { mouse = null; show(); }); view.addEventListener("contextmenu", e => e.preventDefault());
   view.addEventListener("wheel", e => {
-    if (!pic) return; e.preventDefault(); const f = Math.exp(-clamp(e.deltaY * (e.deltaMode ? 30 : 1), -240, 240) * 0.0016), p = at(e);
+    if (!pic) return; e.preventDefault();
+    const size = ctrl && { erase: "rubber", pen: "magnet", front: "magnet" }[tool]; if (size) { $(size).value = +$(size).value - Math.sign(e.deltaY) * 5; if (stroke) stroke.live = null; show(); return; } // ctrl: the key itself; a pinch on a touchpad only pretends
+    const f = Math.exp(-clamp(e.deltaY * (e.deltaMode ? 30 : 1), -240, 240) * 0.0016), p = at(e);
     if (tool === "move") { const [ax, ay] = toPicture([p])[0]; setZoom(zoom * f); const s = scale(); cx = ax - (p[0] - W / 2) / s; cy = ay - (p[1] - H / 2) / s; frameChanged(); return; }
-    const z = clamp(eye.z * f, 0.1, 12); eye.x += p[0] * (eye.z - z); eye.y += p[1] * (eye.z - z); eye.z = z; show();
+    zoomed(eye.z * f, p);
   }, { passive: false });
   function setZoom(z) { zoom = clamp(z, 1, 5); $("zoom").value = Math.log(zoom) / Math.log(5) * 100; }
 
+  const KEYS = { KeyB: "pen", KeyL: "line", KeyU: "line", KeyP: "poly", KeyO: "front", KeyE: "erase", KeyH: "hand", KeyC: "move", KeyV: "move" }; // by place, not by letter: they work in any keyboard layout
   addEventListener("keydown", e => {
-    if (!pic || e.target.matches("input[type=number], select")) return; const key = e.code;
-    if (e.ctrlKey || e.metaKey) { if (key === "KeyZ") { e.preventDefault(); if (!stroke) e.shiftKey ? redo() : undo(); } else if (key === "KeyY") { e.preventDefault(); if (!stroke) redo(); } return; } if (e.altKey) return;
-    if (key === "Escape" && stroke) { lines = stroke.was; stroke = null; rebuild(); } const t = { KeyB: "pen", KeyL: "line", KeyE: "erase", KeyV: "move" }[key]; if (t && !stroke) pick(t);
-    if (key === "BracketLeft" || key === "BracketRight") { $("rubber").value = +$("rubber").value + (key === "BracketLeft" ? -8 : 8); show(); }
+    if ($("help").open) return; const key = e.code, cmd = e.ctrlKey || e.metaKey; if (key.startsWith("Control") && !ctrl) { ctrl = true; show(); }
+    if (cmd && key === "KeyO") { e.preventDefault(); $("file").click(); return; }
+    if (!pic || e.target.matches("input[type=number], select")) return;
+    const near = { Equal: 1.25, NumpadAdd: 1.25, Minus: 0.8, NumpadSubtract: 0.8 }[key];
+    if (near) { e.preventDefault(); zoomed(eye.z * near); return; }
+    if (key === "Digit0" || key === "Numpad0") { e.preventDefault(); fit(); return; }
+    if (cmd) { if (key === "KeyS") { e.preventDefault(); if (!$("save").disabled) save(); } else if (key === "KeyZ") { e.preventDefault(); if (chain && !e.shiftKey) shorter(); else if (!stroke) e.shiftKey ? redo() : undo(); } else if (key === "KeyY") { e.preventDefault(); if (!stroke) redo(); } return; }
+    if (key === "AltLeft" || key === "AltRight") { e.preventDefault(); return; } if (e.altKey) return; // Alt alone would open the menu of the browser
+    if (key === "Space" && (e.target === document.body || e.target === view)) { e.preventDefault(); if (!stroke && !space) { space = true; cursor(); show(); } return; }
+    if (chain && ["Enter", "NumpadEnter", "Escape", "Backspace"].includes(key)) { e.preventDefault(); if (key === "Escape") { chain = null; show(); } else if (key === "Backspace") shorter(); else finish(); return; }
+    if (key === "Escape" && stroke) { lines = stroke.was; stroke = null; rebuild(); } if (stroke || dragging || e.repeat && !key.startsWith("Bracket")) return;
+    if (KEYS[key]) pick(KEYS[key]); else if (key === "Digit1" || key === "Numpad1") zoomed(1 / ratio()); else if (key === "KeyF") search(); else if (key === "KeyS") $("snow").click(); else if (key === "KeyM" && (tool === "poly" || tool === "front")) $("hold").click(); else if (key === "Backslash") $("fold").click(); else if (key === "Slash" && e.shiftKey || key === "F1") { e.preventDefault(); $("help").showModal(); }
+    else if (key === "BracketLeft" || key === "BracketRight") { $("rubber").value = +$("rubber").value + (key === "BracketLeft" ? -8 : 8); show(); }
   });
+  addEventListener("keyup", e => { if (e.code.startsWith("Control")) { ctrl = false; show(); } if (e.code === "Space" && space) { space = false; cursor(); show(); } if (e.code.startsWith("Alt") && pic) e.preventDefault(); });
+  addEventListener("blur", () => { space = ctrl = false; cursor(); });
+  // a button clicked with the mouse must not keep the keyboard: the space bar would press it again
+  addEventListener("pointerup", e => { if (e.target.closest?.("button, input[type=range], input[type=checkbox], label")) setTimeout(() => document.activeElement?.matches("button, input[type=range], input[type=checkbox]") && !$("help").open && document.activeElement.blur()); });
 
   // ---------- opening ----------
   async function open(file) {
@@ -185,12 +305,12 @@
       if (!file) return; const bytes = file.size < 2e8 ? new Uint8Array(await file.arrayBuffer()) : null, next = await createImageBitmap(file); if (!next.width || !next.height) throw 0;
       begin(next, file.name.replace(/\.[^.]*$/, "")); const old = bytes && await ShapeMap.read(bytes); if (!old || pic !== next) return;
       // made here or by PRG: its edges become lines again
-      resize(old.w, old.h); listSizes(); lines = ShapeMap.trace(old).filter(l => l.y.length > 24).map(l => ({ p: toPicture(Contours.simple(l.y.map((y, i) => [l.x + i + 0.5, y]), 0.3)) })); past = []; rebuild();
+      resize(old.w, old.h); listSizes(); const things = ShapeMap.objects(old).map(p => ({ p: toPicture(Contours.simple([...p, p[0]], 0.75).slice(0, -1)), front: true })); lines = ShapeMap.trace(old).filter(l => l.y.length > 24 && old.kinds[l.id - 1] !== ShapeMap.FRONT).map(l => ({ p: toPicture(Contours.simple(l.y.map((y, i) => [l.x + i + 0.5, y]), 0.3)) })).concat(things); past = []; rebuild();
       $("found").hidden = false; $("found").textContent = "В этой картинке уже есть карта поверхностей, показываю её. Можно поправить и скачать заново.";
     } catch { alert("Не получилось открыть этот файл. Нужна картинка: JPG, PNG или WebP."); }
   }
   function begin(picture, title) {
-    pic = picture; name = title; cx = pic.width / 2; cy = pic.height / 2; setZoom(1); lines = []; past = []; ahead = []; growing = 0; grown = 1; stroke = dragging = null; document.body.className = "";
+    chain = null; pic = picture; name = title; cx = pic.width / 2; cy = pic.height / 2; setZoom(1); lines = []; past = []; ahead = []; growing = 0; grown = 1; stroke = dragging = null; document.body.className = "";
     for (const id of ["found", "saved"]) $(id).hidden = true; $("how").open = $("snow").checked = false; $("lines").checked = true; const [w, h] = here(); W = w; H = h; listSizes(); settle(); pick("pen"); requestAnimationFrame(fit);
   }
 
@@ -211,28 +331,29 @@
 
   // ---------- saving ----------
   async function save() {
-    const b = $("save"), note = $("saved"); b.disabled = true; b.textContent = "Готовлю…"; note.hidden = true;
+    finish(); const b = $("save"), note = $("saved"); b.disabled = true; b.textContent = "Готовлю…"; note.hidden = true;
     try {
       if (later) settle(); await new Promise(r => setTimeout(r, 30)); const png = await ShapeMap.png(frame); const parts = ShapeMap.insert(png, await ShapeMap.encode(map.ids, W, H, map.kinds)), file = new Blob(parts, { type: "image/png" });
       const back = await ShapeMap.read(new Uint8Array(await file.arrayBuffer())); if (!back || back.w !== W || back.h !== H || back.ids.some((v, i) => v !== map.ids[i])) throw 0; // read it again before giving it away
       const a = document.createElement("a"), title = `${name || "обои"}-снег-${W}x${H}.png`; a.href = URL.createObjectURL(file); a.download = title; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); window.lastSaved = file;
-      note.textContent = `Готово: ${title}. Он только для монитора ${W}×${H}.`; $("how").open = true;
+      note.textContent = `Готово: ${title}. Он только для монитора ${W}×${H}.`; $("how").open = true; setTimeout(() => note.scrollIntoView({ block: "nearest" }));
     } catch { note.textContent = "Не вышло собрать файл. Возможно, браузеру не хватило памяти: закрой лишние вкладки и попробуй ещё раз."; }
-    note.hidden = false; b.disabled = !scene.length; b.textContent = "Скачать обои";
+    if (folded()) $("hint").textContent = note.textContent; note.hidden = false; b.disabled = !scene.length; b.textContent = "Скачать обои";
   }
 
   // ---------- buttons ----------
+  function folded() { return document.body.classList.contains("folded"); }
   $("open").onclick = $("other").onclick = () => $("file").click(); $("file").onchange = () => { open($("file").files[0]); $("file").value = ""; };
   $("sample").onclick = () => { const [w, h] = here(); begin(Snow.village(w, h), "деревня"); search(); };
-  $("find").onclick = search; $("more").onchange = () => { if (!$("found").hidden) search(); }; $("undo").onclick = undo; $("redo").onclick = redo; $("clear").onclick = () => change([]); $("save").onclick = save; $("fit").onclick = fit; $("rubber").oninput = () => pick("erase"); $("lines").onchange = show;
-  $("tools").onclick = e => { if (e.target.dataset.tool) pick(e.target.dataset.tool); };
+  $("find").onclick = search; $("more").onchange = () => { if (!$("found").hidden) search(); }; $("undo").onclick = () => chain ? shorter() : undo(); $("redo").onclick = redo; $("clear").onclick = () => change([]); $("hold").onchange = show; $("fold").onclick = () => { const f = document.body.classList.toggle("folded"), b = $("fold"); b.setAttribute("aria-expanded", !f); b.title = b.ariaLabel = (f ? "Показать" : "Свернуть") + " панель (\\)"; }; $("save").onclick = save; $("fit").onclick = fit; $("rubber").oninput = $("lines").onchange = show; $("hundred").onclick = () => zoomed(1 / ratio()); $("closer").onclick = () => zoomed(eye.z * 1.25); $("farther").onclick = () => zoomed(eye.z * 0.8); $("keys").onclick = () => $("help").showModal();
+  for (const b of document.querySelectorAll("[data-tool]")) b.onclick = () => pick(b.dataset.tool);
   $("snow").onchange = () => { if ($("snow").checked) { $("lines").checked = false; growing = still ? 0 : performance.now(); grown = still ? 1 : 0; Snow.paint(snow, map, scene, grown); } else growing = 0; show(); };
   let over = 0; const files = e => e.dataTransfer?.types.includes("Files");
   addEventListener("dragenter", e => { if (files(e)) { over++; $("drop").hidden = false; } }); addEventListener("dragleave", e => { if (files(e) && --over <= 0) { over = 0; $("drop").hidden = true; } });
   addEventListener("dragover", e => { if (files(e)) e.preventDefault(); }); addEventListener("drop", e => { if (!files(e)) return; e.preventDefault(); over = 0; $("drop").hidden = true; open(e.dataTransfer.files[0]); });
   addEventListener("paste", e => { const f = [...e.clipboardData?.files ?? []].find(q => q.type.startsWith("image/")); if (f) open(f); });
   addEventListener("beforeunload", e => { if (past.length && $("saved").hidden) e.preventDefault(); });
-  let wide = 0; new ResizeObserver(() => { const w = view.clientWidth + view.clientHeight * 1e5; if (w !== wide) { wide = w; fit(); } }).observe(view);
+  let room = [0, 0]; new ResizeObserver(() => { const now = [view.clientWidth, view.clientHeight], [w, h] = room; if (now[0] === w && now[1] === h) return; room = now; if (fitted) fit(); else { eye.x += (now[0] - w) / 2; eye.y += (now[1] - h) / 2; show(); } }).observe(view);
 
   // the first screen shows the page's own work
   frame = Snow.village(W, H); map = ShapeMap.fromLines(Contours.find(Contours.analyse(frame), 3).lines, W, H); scene = ShapeMap.scene(map); growing = still ? 0 : performance.now(); if (still) Snow.paint(snow, map, scene, 1); fit();
