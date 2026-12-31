@@ -309,6 +309,7 @@
     if (!pic || dragging || stroke) return; view.setPointerCapture(e.pointerId); const p = at(e); mouse = p;
     if (e.button === 1 || e.button === 2 || !e.button && (space || tool === "hand")) { dragging = { eye: true, x: e.clientX, y: e.clientY }; cursor(); e.preventDefault(); return; } if (e.button) return;
     if (tool === "move") { dragging = { x: e.clientX, y: e.clientY }; cursor(); return; }
+    $("lines").checked = true; // what is being drawn must be seen, also over the snow
     if (later) settle(); if (tool === "poly" || chain) { add(p, e); if (chain) chain.keys = e; show(); return; } if (tool === "level") { const b = grip(p); if (!b) { $("hint").textContent = lines.some(l => l.bowl) ? "Нажми внутри области и потяни вверх или вниз." : "Сначала отметь область (A)."; return; } stroke = { p: [p], was: lines, bowl: b, level: b.level, from: p }; show(); return; }
     if (tool === "erase" && cups) { const r = +$("rubber").value / eye.z, b = holder(p), wall = lines.some(l => l.bowl && l.walls.some(w => erase(toFrame(w), p, p, r))); stroke = { p: [p], was: lines, only: b && !wall, doomed: new Set(b && !wall ? [b] : []) }; scrape(p, p); show(); return; }
     if (tool === "erase") {
@@ -424,7 +425,8 @@
   $("sample").onclick = () => { const [w, h] = here(); begin(Snow.village(w, h), "деревня"); search(); };
   $("find").onclick = search; $("more").onchange = () => { if (!$("found").hidden) search(); }; $("undo").onclick = () => chain ? shorter() : undo(); $("redo").onclick = redo; $("hold").onchange = show; $("fold").onclick = () => { const f = document.body.classList.toggle("folded"), b = $("fold"); b.setAttribute("aria-expanded", !f); b.title = b.ariaLabel = (f ? "Показать" : "Свернуть") + " панель (\\)"; }; $("save").onclick = save; $("fit").onclick = fit; $("rubber").oninput = $("lines").onchange = show; $("hundred").onclick = () => zoomed(1 / ratio()); $("closer").onclick = () => zoomed(eye.z * 1.25); $("farther").onclick = () => zoomed(eye.z * 0.8); $("keys").onclick = () => $("help").showModal();
   for (const b of document.querySelectorAll("[data-tool]")) b.onclick = () => pick(b.dataset.tool);
-  $("snow").onchange = () => { if ($("snow").checked) { $("lines").checked = false; growing = still ? 0 : performance.now(); grown = still ? 1 : 0; Snow.paint(snow, map, scene, grown); } else growing = 0; show(); };
+  let shown = true; // were the lines shown before the snow
+  $("snow").onchange = () => { if ($("snow").checked) { shown = $("lines").checked; $("lines").checked = false; growing = still ? 0 : performance.now(); grown = still ? 1 : 0; Snow.paint(snow, map, scene, grown); } else { growing = 0; $("lines").checked ||= shown; } show(); };
   let over = 0; const files = e => e.dataTransfer?.types.includes("Files");
   addEventListener("dragenter", e => { if (files(e)) { over++; $("drop").hidden = false; } }); addEventListener("dragleave", e => { if (files(e) && --over <= 0) { over = 0; $("drop").hidden = true; } });
   addEventListener("dragover", e => { if (files(e)) e.preventDefault(); }); addEventListener("drop", e => { if (!files(e)) return; e.preventDefault(); over = 0; $("drop").hidden = true; open(e.dataTransfer.files[0]); });
