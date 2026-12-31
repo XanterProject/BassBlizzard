@@ -6,5 +6,5 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <!-- the program's own reader, not a copy -->
-  <ItemGroup><Compile Include="../../Snowfall/Core/ShapeMap.cs;../../Snowfall/Core/WallScene.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../Snowfall/Core/ShapeMap.cs;../../Snowfall/Core/Bowls.cs;../../Snowfall/Core/WallScene.cs" /></ItemGroup>
 </Project>

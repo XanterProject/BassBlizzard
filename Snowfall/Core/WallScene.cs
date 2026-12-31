@@ -21,7 +21,7 @@ public sealed class WallScene
     public WallScene(ShapeMap map, Rectangle place)
     {
         Map = map; Place = place; var c = new List<(float x, float top, float bottom, float most, float sag, byte id, int chain, float cover, int pool)>(); int chain = 0;
-        var bowls = map.Bowls.Select(b => (Bowl: b, Mask: b.Mask(map.Width, map.Height))).OrderBy(b => b.Bowl.Id).ToList(); if (bowls.Count > 0) { _marked = new bool[map.Ids.Length]; foreach (var b in bowls) for (int i = 0; i < _marked.Length; i++) _marked[i] |= b.Mask[i]; }
+        var bowls = map.Bowls.Select(b => (Bowl: b, Mask: b.Mask(map.Width, map.Height))).OrderBy(b => b.Bowl.Id).ToList(); if (bowls.Count > 0) { _marked = new short[map.Ids.Length]; foreach (var b in bowls) for (int i = 0; i < _marked.Length; i++) if (b.Mask[i]) _marked[i] = (short)(b.Bowl.Id + 1); }
         int done = 0; void Pour(int below) { for (; done < bowls.Count && bowls[done].Bowl.Id < below; done++) foreach (var p in bowls[done].Bowl.Parts(bowls[done].Mask, map.Width, map.Height)) Heap(bowls[done].Bowl, p, chain++, c); }
         foreach (var l in Trace(map).Where(l => l.Y.Count >= Shortest).OrderBy(l => l.Id)) { Pour(l.Id); if (Lay(l, chain, c)) chain++; }
         Pour(256); _marked = null;
@@ -31,7 +31,7 @@ public sealed class WallScene
         var fill = (int[])_start.Clone(); for (int i = 0; i < Count; i++) _items[fill[Slot(X[i])]++] = i;
     }
 
-    bool[]? _marked; // inside a bowl marked by hand: only what was marked decides about the snow there
+    short[]? _marked; // the front-most bowl marked by hand at a pixel, its id + 1: shapes up to that id get no other snow there
 
     void Heap(Bowl b, Bowl.Part p, int chain, List<(float, float, float, float, float, byte, int, float, int)> to)
     {
@@ -80,7 +80,7 @@ public sealed class WallScene
             int x = l.X + i, y = l.Y[i], k = 1; while (k < 16 && y + k < h && ids[(y + k) * w + x] == l.Id) k++; body[i] = y + k >= h ? 16 : k;
             k = 1; while (k < Overhead && y - k >= 0 && ids[(y - k) * w + x] != l.Id) k++; room[i] = k == Overhead || y - k < 0 ? Tallest : (k - 1) * 0.55f;
         }
-        if (_marked != null) for (int i = 0; i < n; i++) if (_marked[(l.Y[i] - 1) * w + l.X + i]) room[i] = 0;
+        if (_marked != null) for (int i = 0; i < n; i++) if (_marked[(l.Y[i] - 1) * w + l.X + i] > l.Id) room[i] = 0;
         int thick = body.Order().ElementAt(n / 2); if (n < Shortest + (thick < 14 ? 28 : 0)) return false; // slices of a glitch are thin and short
         var line = Smooth(l.Y.Select(y => (float)y).ToArray(), 8); var deep = new float[n]; uint seed = (uint)(l.X * 31 + l.Y[0] * 17 + l.Id);
         float left = End(l, 0, -1), right = End(l, n - 1, 1);
@@ -132,7 +132,7 @@ public sealed class WallScene
         for (int i = 0; i < n; i++) { bool low = true; for (int k = Math.Max(0, i - 10); low && k <= Math.Min(n - 1, i + 10); k++) low = l.Y[k] < l.Y[i] || l.Y[k] == l.Y[i] && k >= i; if (low) lows.Add(i); }
         foreach (int i in lows.OrderByDescending(i => l.Y[i]))
         {
-            int at = l.X + i, bottom = l.Y[i], a = at, b = at; if (found.Exists(p => at > p.L && at < p.R) || _marked != null && _marked[(bottom - 1) * w + at]) continue; var rows = new List<(int L, int R)>();
+            int at = l.X + i, bottom = l.Y[i], a = at, b = at; if (found.Exists(p => at > p.L && at < p.R) || _marked != null && _marked[(bottom - 1) * w + at] > l.Id) continue; var rows = new List<(int L, int R)>();
             for (int y = bottom - 1; y >= 0; y--) // upwards, from wall to wall, as long as there are both
             {
                 int o = y * w;

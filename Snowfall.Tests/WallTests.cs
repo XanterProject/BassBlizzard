@@ -251,6 +251,8 @@ static class WallTests
             var ids = Draw((x, y) => x is >= 320 and < 340 ? 2 : y >= 300 ? 1 : 0).Ids; var s = new WallScene(Read(Png(W, H, "{\"width\":600,\"height\":400,\"shapes\":[{},{}],\"bowls\":[" + Cup(200, id: 1) + "]}", ids), out _)!, Place);
             for (int i = 0; i < s.Count; i++) if (s.Pool[i] < 0 && s.X[i] is > 215 and < 310) Check(s.Most[i] < 0.5f, $"twice at {s.X[i]}"); Check(Enumerable.Range(0, s.Count).Any(i => s.Pool[i] < 0 && s.X[i] < 150 && s.Most[i] > 5), "the rest of the ledge is bare"); Check(s.Id.SequenceEqual(s.Id.Order()) && s.Pool.Any(p => p >= 0), "order");
         });
+        Test("marked: a shape in front of a bowl keeps its own snow", () =>
+        { var s = new WallScene(Read(Png(W, H, "{\"width\":600,\"height\":400,\"shapes\":[{}],\"bowls\":[" + Cup(200) + "]}", Draw((x, y) => x is > 230 and < 370 && y is > 240 and < 300 ? 1 : 0).Ids), out _)!, Place); Check(Enumerable.Range(0, s.Count).Any(i => s.Pool[i] < 0 && s.Most[i] > 5), "bare"); });
         Test("marked: a broken entry is left out, the map and the other bowls stay", () =>
         {
             foreach (string bad in new[] { "3", "null", "[]", "{}", "{\"id\":9,\"level\":5,\"area\":[[0,0],[9,0],[9,9]]}", "{\"id\":0,\"level\":\"5\",\"area\":[[0,0],[9,0],[9,9]]}", "{\"id\":0,\"level\":5,\"area\":[[0,0],[9,0]]}", "{\"id\":0,\"level\":5,\"area\":[[0,0],[9,0],[9,null]]}", "{\"id\":0,\"level\":1e300,\"area\":[[0,0],[9,0],[9,9]]}", "{\"id\":0.5,\"level\":5,\"area\":[[0,0],[9,0],[9,9]]}" })
