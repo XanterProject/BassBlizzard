@@ -250,6 +250,10 @@ static class WallTests
         });
         Test("marked: the level counts, up to the rim", () => { float full = Grown(4000, Marked(Cup(102))).Item1.Total, half = Grown(4000, Marked(Cup(200))).Item1.Total, none = Marked(Cup(400)).Count; Check(full > half * 1.7f && none == 0, $"{full} {half} {none}"); });
         Test("marked: a wall divides a bowl into two heaps", () => { var s = Marked(Cup(200, "[[[300,90],[300,310]]]")); Check(s.Basins.Count == 2 && s.Basins[0].R < 301 && s.Basins[1].L > 299, $"{s.Basins.Count} heaps"); });
+        Test("marked: a notch in the outline does not cut the heap off", () =>
+        {
+            var s = Marked("{\"id\":0,\"level\":100,\"area\":[[200,100],[400,100],[396,109],[400,112],[400,300],[200,300]]}"); Check(s.Basins.Count == 1 && s.Basins[0].L <= 201 && s.Basins[0].R >= 399, string.Join(" ", s.Basins.Select(b => $"{b.L}..{b.R}")));
+        });
         Test("marked: it replaces the snow a shape would get there, and hides behind shapes in front", () =>
         {
             var ids = Draw((x, y) => x is >= 320 and < 340 ? 2 : y >= 300 ? 1 : 0).Ids; var s = new WallScene(Read(Png(W, H, "{\"width\":600,\"height\":400,\"shapes\":[{},{}],\"bowls\":[" + Cup(200, id: 1) + "]}", ids), out _)!, Place);

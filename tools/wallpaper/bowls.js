@@ -28,13 +28,12 @@ const Bowls = (() => {
   function parts(bowl, w, h, inside = mask(bowl, w, h)) {
     const level = bowl.level, all = [], res = []; let last = [];
     for (let x = 0; x < w; x++) {
-      const next = [];
-      for (let y = 0; y < h; y++) {
-        if (!inside[y * w + x]) continue; const t = y; while (y < h && inside[y * w + x]) y++; if (y <= level) continue;
-        let best = null, most = 0; // the heap beside it that it shares the longest border with
-        for (const l of last) { const [a, b] = l.runs.at(-1), share = Math.min(b, y) - Math.max(a, t, level); if (share > most && !next.includes(l)) { most = share; best = l; } }
-        if (!best) all.push(best = { x, runs: [] }); best.runs.push([t, y]); next.push(best);
-      }
+      const next = [], runs = [], pairs = [];
+      for (let y = 0; y < h; y++) { if (!inside[y * w + x]) continue; const t = y; while (y < h && inside[y * w + x]) y++; if (y > level) runs.push([t, y]); }
+      // each heap goes on with the piece it shares the longest border with: a notch in the outline must not cut it off
+      runs.forEach(([t, b], k) => { for (const l of last) { const [a, c] = l.runs.at(-1), share = Math.min(c, b) - Math.max(a, t, level); if (share > 0) pairs.push({ l, k, share }); } }); pairs.sort((p, q) => q.share - p.share);
+      const heaps = runs.map(() => null); for (const { l, k } of pairs) if (!heaps[k] && !heaps.includes(l)) heaps[k] = l;
+      runs.forEach((run, k) => { if (!heaps[k]) all.push(heaps[k] = { x, runs: [] }); heaps[k].runs.push(run); next.push(heaps[k]); });
       last = next;
     }
     for (const { x: l, runs } of all) {

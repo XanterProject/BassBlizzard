@@ -64,14 +64,12 @@ public sealed record Bowl(byte Id, (double X, double Y)[] Area, double Level, (d
         var all = new List<Heap>(); var last = new List<Heap>();
         for (int x = 0; x < w; x++)
         {
-            var next = new List<Heap>();
-            for (int y = 0; y < h; y++)
-            {
-                if (!mask[y * w + x]) continue; int t = y; while (y < h && mask[y * w + x]) y++; if (y <= Level) continue;
-                Heap? best = null; double most = 0; // the heap beside it that it shares the longest border with
-                foreach (var l in last) { var (a, b) = l.Runs[^1]; double share = Math.Min(b, y) - Math.Max(Math.Max(a, t), Level); if (share > most && !next.Contains(l)) { most = share; best = l; } }
-                if (best == null) all.Add(best = new Heap { X = x }); best.Runs.Add((t, y)); next.Add(best);
-            }
+            var next = new List<Heap>(); var runs = new List<(int T, int B)>(); var pairs = new List<(Heap L, int K, double Share)>();
+            for (int y = 0; y < h; y++) { if (!mask[y * w + x]) continue; int t = y; while (y < h && mask[y * w + x]) y++; if (y > Level) runs.Add((t, y)); }
+            // each heap goes on with the piece it shares the longest border with: a notch in the outline must not cut it off
+            for (int k = 0; k < runs.Count; k++) foreach (var l in last) { var (a, b) = l.Runs[^1]; double share = Math.Min(b, runs[k].B) - Math.Max(Math.Max(a, runs[k].T), Level); if (share > 0) pairs.Add((l, k, share)); }
+            var heaps = new Heap?[runs.Count]; foreach (var (l, k, _) in pairs.OrderByDescending(p => p.Share)) if (heaps[k] == null && !heaps.Contains(l)) heaps[k] = l;
+            for (int k = 0; k < runs.Count; k++) { var heap = heaps[k]; if (heap == null) all.Add(heap = new Heap { X = x }); heap.Runs.Add(runs[k]); next.Add(heap); }
             last = next;
         }
         var res = new List<Part>();

@@ -38,6 +38,7 @@ async function maps() {
   const valley = [Array.from({ length: 60 }, (_, i) => [100 + i * 10, 300 - 120 * Math.cos(i * Math.PI / 29.5)])];
   await lines("valley", valley); await lines("behind", valley, 800, 600, { least: 2 }, [tower]);
   { const ids = new Uint8Array(800 * 600), r = (x, y) => Math.hypot(x - 400, y - 300); for (let y = 0; y < 600; y++) for (let x = 0; x < 800; x++) if (r(x, y) > 170 && r(x, y) < 260) ids[y * 800 + x] = 1; await send("ring", plain(800, 600), { w: 800, h: 600, ids, kinds: ["ring"] }); }
+  { const m = ShapeMap.fromLines([], 800, 600); m.bowls = [{ id: 0, area: [[200, 100], [400, 100], [396, 109], [400, 112], [400, 300], [200, 300]], level: 100, walls: [] }]; const p = Bowls.parts(m.bowls[0], 800, 600); if (p.length !== 1 || p[0].r < 399) throw new Error("a notch cuts a bowl off"); await send("notch", plain(800, 600), m, { least: 1, most: 1 }); }
   // bowls marked by hand: with a wall, over a line, behind and on an object of the foreground
   const box = (l, t, r, b) => [[l, t], [r, t], [r - 10, b], [l + 10, b]];
   { const m = ShapeMap.fromLines([road, roof], 800, 600, [tower]); m.bowls = [{ id: m.tiers[0], area: box(200, 200, 600, 300), level: 230, walls: [[[500, 190], [505, 310]]] }, { id: m.tiers[1], area: box(310, 300, 390, 420), level: 350, walls: [] }]; await send("bowls", plain(800, 600), m, { least: 5 }); }
